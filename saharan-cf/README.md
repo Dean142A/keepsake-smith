@@ -188,8 +188,8 @@ Two behaviours worth knowing:
 | `/api/search` | D1 FTS5, bm25-ranked, with `snippet()` highlighting |
 | `/api/comments` | GET approved, POST new ones as **pending** |
 | `/api/subscribe` | newsletter signups, held in `settings` |
-| `/api/admin/*` | the dashboard's API, session-gated |
-| `/admin/*` | the dashboard shell |
+| `/api/login-access/*` | the dashboard's API, session-gated |
+| `/login-access/*` | the dashboard shell |
 | `/feed`, `/feed/` | serves the generated `/feed/index.xml` |
 | anything else | static asset, else a redirect lookup, else the 404 page |
 
@@ -230,7 +230,7 @@ with no rebuild.
 
 ### The admin
 
-`/admin/` is a dependency-free SPA that follows wp-admin: the same dark menu,
+`/login-access/` is a dependency-free SPA that follows wp-admin: the same dark menu,
 the same blue, list tables with row actions, the Classic Editor layout with a
 Publish box, featured image, and category/tag checklists. Screens: Dashboard,
 Posts, Media, Pages, Comments, Categories &amp; Tags, Users.

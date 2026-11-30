@@ -71,9 +71,11 @@ npx wrangler secret put DEPLOY_HOOK_URL
 
 - **SESSION_SECRET** — any long random string.
 - **TURNSTILE_SECRET_KEY** — from Cloudflare dashboard → Turnstile → add a
-  widget for `saharanstyles.com`. Put the *site* key into
-  `src/build/templates.mjs` where `%%TURNSTILE_SITE_KEY%%` appears, and
-  rebuild. Until it is set, comment submission fails closed in production.
+  widget for `saharanstyles.com`. It has two halves. The *secret* goes in this
+  secret; the *site* key is public and goes in `wrangler.toml` under
+  `[vars] TURNSTILE_SITE_KEY`, because the build needs it to render the widget.
+  With no site key the widget is omitted and the Worker fails closed, so
+  comments, the newsletter and the contact form all refuse submissions.
 - **DEPLOY_HOOK_URL** — created in step 4; until then the admin's Publish
   button saves normally and reports "deploy hook not configured".
 
@@ -111,8 +113,8 @@ Before touching DNS:
 - [ ] A post renders with its images (they come from R2 now)
 - [ ] Category, tag and author archives, and page 2 of each
 - [ ] Search returns results — `/search/?q=lagos`
-- [ ] Post a test comment; it stays hidden until approved in `/admin/`
-- [ ] `/admin/` — sign in, edit a post, upload an image, publish
+- [ ] Post a test comment; it stays hidden until approved in `/login-access/`
+- [ ] `/login-access/` — sign in, edit a post, upload an image, publish
 - [ ] `/feed/`, `/sitemap.xml`, `/robots.txt`
 - [ ] A few redirects: `/wp-admin/`, `/?p=984`, `/?s=fashion`, `/wp-sitemap.xml`
 - [ ] 404 page on a made-up URL
@@ -146,7 +148,7 @@ curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://saharanstyles.
 - [ ] Apex 301s to `https://www.saharanstyles.com/`
 - [ ] `https://www.saharanstyles.com/` serves the site over valid TLS
 - [ ] Spot-check five post URLs against the old sitemap
-- [ ] `/admin/` reachable and the session cookie sticks (it is `Secure`, so it
+- [ ] `/login-access/` reachable and the session cookie sticks (it is `Secure`, so it
       only works over HTTPS — this is the first place it is exercised for real)
 
 ## 8. Search Console
@@ -167,9 +169,11 @@ The old site exposed `/wp-sitemap.xml`, and the old footer linked
 
 ## 9. Things deliberately left out
 
-- **Contact form delivery.** The Contact page's form posts nowhere yet.
-  Workers cannot send mail directly; add a provider (Resend, Postmark) and a
-  `RESEND_API_KEY` secret, then a `/api/contact` route.
+- **Contact form delivery.** `/api/contact` stores every message in the
+  `contact_messages` table, so nothing is lost. It only *emails* them on to
+  `admin_email` once `RESEND_API_KEY` is set. There is no admin screen for
+  reading them yet; until there is, they are one query away:
+  `wrangler d1 execute saharanstyles --remote --command "SELECT * FROM contact_messages ORDER BY id DESC LIMIT 20;"`
 - **Newsletter.** `/subscribe/` stores addresses in `settings` under
   `subscriber:<email>`. Nothing sends to them.
 - **14 images** referenced by posts but absent from the WordPress copy; they

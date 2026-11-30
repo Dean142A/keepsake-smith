@@ -48,6 +48,9 @@ bucket_name = "saharanstyles-media"
 [vars]
 SITE_URL = "https://www.saharanstyles.com"
 MEDIA_PREFIX = "/media"
+# Turnstile's site key is public by design (it ships in the HTML); only the
+# secret half is a wrangler secret. The build reads this to render the widget.
+TURNSTILE_SITE_KEY = ""
 
 # Secrets (set with `wrangler secret put <NAME>`, never committed):
 #   SESSION_SECRET        - signs admin session cookies

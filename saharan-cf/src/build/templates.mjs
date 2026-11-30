@@ -85,6 +85,7 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}">` : ''}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/rss+xml" title="${esc(site.title)}" href="/feed/">
 <link rel="stylesheet" href="/styles.css">
+${site.turnstileSiteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
 ${head}
 </head>
 <body class="${esc(bodyClass)}">
@@ -230,6 +231,10 @@ const contributor = (a) => `
   <div class="contributor-role">${esc(a.role_title || 'Contributor')}</div>
 </a>`;
 
+/** The challenge widget, or nothing when no site key is configured. */
+export const turnstile = (site) =>
+  site?.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${esc(site.turnstileSiteKey)}"></div>` : '';
+
 export const newsletter = () => `
 <section class="newsletter">
   <div class="container">
@@ -245,7 +250,7 @@ export const newsletter = () => `
 
 // ---------------------------------------------------------------- post
 
-export function postPage({ post, related, navItems }) {
+export function postPage({ post, related, navItems, site }) {
   const cats = (post.categories ?? []).map((c) => c.name).join(', ');
   return `
 <div class="container--post article-top">
@@ -304,7 +309,7 @@ export function postPage({ post, related, navItems }) {
       <input name="author_name" placeholder="Name" required maxlength="80" autocomplete="name">
       <input name="author_email" type="email" placeholder="Email (not published)" required maxlength="160" autocomplete="email">
       <textarea name="content" placeholder="Join the conversation" required maxlength="4000"></textarea>
-      <div class="cf-turnstile" data-sitekey="%%TURNSTILE_SITE_KEY%%"></div>
+      ${turnstile(site)}
       <button class="btn" type="submit">Post comment</button>
       <p class="comment-note">Comments are reviewed before they appear.</p>
     </form>
@@ -323,7 +328,7 @@ export const pagePage = ({ page }) => `
   <div class="article-body">${demoteHeadings(page.content_html)}</div>
 </article></div>`;
 
-export const contactPage = ({ page }) => `
+export const contactPage = ({ page, site }) => `
 <div class="container">
   <div class="contact-hero">
     <h1>We&rsquo;d love to hear from you.</h1>
@@ -348,7 +353,7 @@ export const contactPage = ({ page }) => `
         <label for="c-msg">Write your message</label>
         <textarea id="c-msg" name="message" placeholder="Tell us what you've been waiting to tell us" required maxlength="4000"></textarea>
       </div>
-      <div class="cf-turnstile" data-sitekey="%%TURNSTILE_SITE_KEY%%"></div>
+      ${turnstile(site)}
       <button class="btn" type="submit">Send message</button>
       <p class="comment-note" style="margin-top:14px">We reply to most messages within a few days.</p>
     </form>

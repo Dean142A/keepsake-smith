@@ -10,9 +10,11 @@ import { handleMedia } from './routes/media.js';
 import { handleSearch } from './routes/search.js';
 import { listComments, createComment } from './routes/comments.js';
 import { handleAdminApi } from './routes/admin-api.js';
+import { handleContact } from './routes/contact.js';
 import { currentUser } from './lib/auth.js';
 
 const CANONICAL_HOST = 'www.saharanstyles.com';
+const ADMIN_PATH = '/login-access';
 
 export default {
   async fetch(request, env, ctx) {
@@ -42,14 +44,22 @@ export default {
         return await handleSubscribe(request, env);
       }
 
+      if (pathname === '/api/contact' && request.method === 'POST') {
+        return await handleContact(request, env);
+      }
+
       // ---------------------------------------------------- admin
       if (pathname.startsWith('/api/admin/')) {
         return await handleAdminApi(request, env, ctx, pathname.replace('/api/admin', ''));
       }
 
-      if (pathname === '/admin' ) return Response.redirect(new URL('/admin/', url).toString(), 301);
+      // The admin lives at /login-access, not /admin. WordPress's
+      // wps-hide-login did the same thing on the old site: an obvious path
+      // collects constant credential-stuffing traffic. /admin is NOT
+      // redirected here -- that would hand the real path straight back.
+      if (pathname === ADMIN_PATH) return Response.redirect(new URL(ADMIN_PATH + '/', url).toString(), 301);
 
-      if (pathname.startsWith('/admin/')) {
+      if (pathname.startsWith(ADMIN_PATH + '/')) {
         // Single-page app: every admin path serves the same shell, which then
         // checks the session itself. The API is what actually enforces auth.
         //
@@ -119,7 +129,7 @@ export default {
  * loop. Ask for the directory, and follow one redirect if it still gives one.
  */
 async function serveAdminShell(env, url, request) {
-  let res = await env.ASSETS.fetch(new Request(new URL('/admin/', url), request));
+  let res = await env.ASSETS.fetch(new Request(new URL(ADMIN_PATH + '/', url), request));
   if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
     res = await env.ASSETS.fetch(new Request(new URL(res.headers.get('location'), url), request));
   }

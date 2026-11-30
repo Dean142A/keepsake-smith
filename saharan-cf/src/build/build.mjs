@@ -29,6 +29,10 @@ const site = {
   url: SITE_URL,
   logo: '/media/2026/04/MainLogo.svg',
   brand: 'Saharan Styles',   // the footer wordmark, as the Elementor footer had it
+  // Public site key (safe in config); the secret half is a wrangler secret.
+  // With no key the widget is omitted and the Worker fails closed in
+  // production, so forms stay shut rather than silently unprotected.
+  turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || '',
 };
 
 if (CLEAN && existsSync(OUT)) rmSync(OUT, { recursive: true });
@@ -122,7 +126,7 @@ for (const post of posts) {
     bodyClass: 'single',
     noindex: !!post.noindex,
     ogImage: post.image_key ? `${SITE_URL}/media/${post.image_key}` : undefined,
-    content: T.postPage({ post, related, navItems }),
+    content: T.postPage({ post, related, navItems, site }),
   }));
 }
 
@@ -133,7 +137,7 @@ for (const p of contentPages) {
     title: p.seo_title || p.title,
     description: p.seo_description || p.excerpt || site.description,
     bodyClass: p.slug === 'contact' ? 'contact' : 'page',
-    content: p.slug === 'contact' ? T.contactPage({ page: p }) : T.pagePage({ page: p }),
+    content: p.slug === 'contact' ? T.contactPage({ page: p, site }) : T.pagePage({ page: p }),
   }));
 }
 
@@ -210,13 +214,13 @@ write('/404.html', page({ canonicalPath: '/404.html', title: 'Page not found', b
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((u) => `  <url><loc>${SITE_URL}${u.loc}</loc>${u.last ? `<lastmod>${String(u.last).slice(0, 10)}</lastmod>` : ''}<priority>${u.pri}</priority></url>`).join('\n')}
 </urlset>`);
-  write('/robots.txt', `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /search/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
+  write('/robots.txt', `User-agent: *\nAllow: /\nDisallow: /login-access/\nDisallow: /search/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
 }
 
 // ---------------------------------------------------------------- static assets
 if (!only.length) {
   cpSync('src/site', OUT, { recursive: true });
-  cpSync('src/admin', join(OUT, 'admin'), { recursive: true });
+  cpSync('src/admin', join(OUT, 'login-access'), { recursive: true });
   written += 5;
 }
 

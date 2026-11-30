@@ -110,7 +110,7 @@ const args = ['wrangler', 'd1', 'execute', 'saharanstyles', remote ? '--remote' 
 try {
   execFileSync('npx', args, { stdio: ['ignore', 'pipe', 'pipe'] });
   console.log(`Password set for "${login}" (${remote ? 'remote' : 'local'} D1).`);
-  console.log('Sign in at /admin/.');
+  console.log('Sign in at /login-access/.');
 } catch (err) {
   console.error('Could not reach D1. Run `npx wrangler login` first, or apply this by hand:');
   console.error(`\n  npx wrangler d1 execute saharanstyles ${remote ? '--remote' : '--local'} --command "<the UPDATE above>"\n`);

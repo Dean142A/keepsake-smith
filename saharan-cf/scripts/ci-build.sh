@@ -12,6 +12,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DB_NAME="${D1_NAME:-saharanstyles}"
+# The generator renders the Turnstile widget only when it has the public site
+# key; wrangler.toml holds it under [vars], Workers Builds exposes it as env.
+export TURNSTILE_SITE_KEY="${TURNSTILE_SITE_KEY:-}"
 WORK="${WORK:-.build}"
 SNAPSHOT="$WORK/d1.sqlite"
 mkdir -p "$WORK"

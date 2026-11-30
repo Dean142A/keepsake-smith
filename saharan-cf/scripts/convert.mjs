@@ -309,10 +309,9 @@ addRedirect('/wp-sitemap-posts-post-1.xml', '/sitemap.xml');
 addRedirect('/feed/rss/', '/feed/');
 addRedirect('/feed/atom/', '/feed/');
 addRedirect('/comments/feed/', '/feed/');
-addRedirect('/wp-admin/', '/admin/', 302);
-addRedirect('/wp-admin', '/admin/', 302);
-addRedirect('/wp-login.php', '/admin/', 302);
-addRedirect('/login', '/admin/', 302);                 // wps-hide-login's default slug
+// Deliberately NO redirect from /wp-admin or /wp-login.php: the admin lives
+// at a non-obvious path, and redirecting would publish it to every bot that
+// probes the old WordPress URLs. They fall through to the 404 page.
 addRedirect('/home/', '/');                            // the front page's own slug
 // Author archives were served under the login name as well as the nicename.
 for (const u of userRows) {
