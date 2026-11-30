@@ -19,12 +19,14 @@ export function open(path) {
     p.published_at, p.updated_at, p.seo_title, p.seo_description,
     p.canonical_url, p.noindex,
     u.display_name AS author_name, u.slug AS author_slug,
+    u.role_title AS author_role, au.r2_key AS author_image_key,
     m.r2_key AS image_key, m.alt AS image_alt, m.width AS image_w, m.height AS image_h, m.sizes AS image_sizes`;
 
   const POST_JOIN = `
     FROM posts p
     LEFT JOIN users u ON u.id = p.author_id
-    LEFT JOIN media m ON m.id = p.featured_media_id`;
+    LEFT JOIN media m ON m.id = p.featured_media_id
+    LEFT JOIN media au ON au.id = u.avatar_media_id`;
 
   const hydrate = (r) => {
     if (!r) return r;
@@ -73,7 +75,8 @@ export function open(path) {
            ORDER BY p.published_at DESC`, termId).map(hydrate),
 
     authors: () =>
-      all(`SELECT u.id, u.slug, u.display_name, u.bio,
+      all(`SELECT u.id, u.slug, u.display_name, u.bio, u.role_title,
+                  (SELECT r2_key FROM media WHERE id = u.avatar_media_id) AS image_key,
                   (SELECT count(*) FROM posts p WHERE p.author_id=u.id AND p.status='publish' AND p.type='post') AS count
            FROM users u
            WHERE (SELECT count(*) FROM posts p WHERE p.author_id=u.id AND p.status='publish' AND p.type='post') > 0

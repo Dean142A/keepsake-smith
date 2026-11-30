@@ -75,6 +75,68 @@
     });
   }
 
+  // Archive sort. The old site did this with jet-smart-filters over AJAX; the
+  // pages are static now, so reorder the cards in place and remember the
+  // choice in the URL so it survives a reload or a share.
+  const sort = document.getElementById('sort');
+  if (sort) {
+    const grid = document.querySelector('.grid');
+    const initial = new URLSearchParams(location.search).get('sort');
+    const apply = (mode) => {
+      if (!grid) return;
+      const cards = [...grid.children];
+      const key = (el) => el.querySelector('h3')?.textContent.trim().toLowerCase() || '';
+      const ordered = mode === 'az'
+        ? cards.slice().sort((a, b) => key(a).localeCompare(key(b)))
+        : mode === 'oldest' ? cards.slice().reverse() : cards.slice();
+      ordered.forEach((el, i) => {
+        grid.append(el);
+        const n = el.querySelector('.card-index');
+        if (n) n.textContent = String(i + 1).padStart(2, '0');
+      });
+    };
+    if (initial && initial !== 'newest') { sort.value = initial; apply(initial); }
+    sort.addEventListener('change', () => {
+      apply(sort.value);
+      const url = new URL(location.href);
+      if (sort.value === 'newest') url.searchParams.delete('sort');
+      else url.searchParams.set('sort', sort.value);
+      history.replaceState(null, '', url);
+    });
+  }
+
+  // Copy-link chip on a post.
+  const copy = document.getElementById('copy-link');
+  copy?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(location.href.split('?')[0]);
+      const before = copy.getAttribute('aria-label');
+      copy.setAttribute('aria-label', 'Link copied');
+      copy.style.borderColor = '#000';
+      setTimeout(() => { copy.setAttribute('aria-label', before); copy.style.borderColor = ''; }, 1600);
+    } catch { /* clipboard unavailable */ }
+  });
+
+  // Newsletter + contact forms share the comment form's submit behaviour.
+  for (const id of ['newsletter-form', 'contact-form']) {
+    const f = document.getElementById(id);
+    f?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('button[type=submit]');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(f.getAttribute('action'), { method: 'POST', body: new FormData(f) });
+        const data = await res.json().catch(() => ({}));
+        const msg = document.createElement('p');
+        msg.className = 'comment-note';
+        msg.textContent = res.ok ? (data.message || 'Thanks — we have got it.') : (data.error || 'Something went wrong. Please try again.');
+        f.replaceChildren(msg);
+      } catch {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }

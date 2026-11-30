@@ -71,9 +71,9 @@ const navItems = [
 ];
 
 const chrome = (current) => ({
-  ticker: T.ticker(posts[0]),
-  nav: T.masthead({ site, navItems, current }),
-  footer: T.siteFooter({ site, categories }),
+  ticker: T.ticker(posts.slice(0, 6)),
+  nav: T.masthead({ navItems, current }),
+  footer: T.siteFooter({ site, categories, pages: contentPages }),
 });
 
 const page = (opts) => T.layout({ site, ...chrome(opts.canonicalPath), ...opts, canonical: SITE_URL + (opts.canonicalPath || '/') });
@@ -86,20 +86,27 @@ const page = (opts) => T.layout({ site, ...chrome(opts.canonicalPath), ...opts, 
   const topTerm = categories.find((c) => c.slug === 'top') || db.terms('category').find((c) => c.slug === 'top');
   const pinned = topTerm ? db.postsInTerm(topTerm.id)[0] : null;
   const featured = pinned || posts[0];
-  const recent = posts.filter((p) => p.id !== featured?.id).slice(0, 12);
+  const recent = posts.filter((p) => p.id !== featured?.id).slice(0, 6);
   const sections = ['culture', 'fashion', 'history']
     .map((slug) => categories.find((c) => c.slug === slug))
     .filter(Boolean)
     // The source homepage alternates cream rows with two dark (#151515) bands.
-    .map((term, i) => ({ term, dark: i < 2, posts: db.postsInTerm(term.id).slice(0, 3) }))
+    .map((term) => ({ term, posts: db.postsInTerm(term.id).slice(0, 3) }))
     .filter((s) => s.posts.length);
+
+  // The dark band is an asymmetric mosaic: one tall card, two beside it, one wide.
+  const used = new Set([featured?.id, ...recent.map((p) => p.id)]);
+  const pool = posts.filter((p) => !used.has(p.id));
+  const mosaic = pool.length >= 4
+    ? { tall: pool[0], pair: pool.slice(1, 3), wide: pool[3] }
+    : null;
 
   write('/', page({
     canonicalPath: '/',
     description: site.description,
     bodyClass: 'home',
     ogImage: featured?.image_key ? `${SITE_URL}/media/${featured.image_key}` : undefined,
-    content: T.homePage({ featured, recent, sections, people: authors.slice(0, 4) }),
+    content: T.homePage({ featured, recent, sections, mosaic, people: authors.slice(0, 4) }),
   }));
 }
 
@@ -115,7 +122,7 @@ for (const post of posts) {
     bodyClass: 'single',
     noindex: !!post.noindex,
     ogImage: post.image_key ? `${SITE_URL}/media/${post.image_key}` : undefined,
-    content: T.postPage({ post, related }),
+    content: T.postPage({ post, related, navItems }),
   }));
 }
 
@@ -125,13 +132,13 @@ for (const p of contentPages) {
     canonicalPath: `/${p.slug}/`,
     title: p.seo_title || p.title,
     description: p.seo_description || p.excerpt || site.description,
-    bodyClass: 'page',
-    content: T.pagePage({ page: p }),
+    bodyClass: p.slug === 'contact' ? 'contact' : 'page',
+    content: p.slug === 'contact' ? T.contactPage({ page: p }) : T.pagePage({ page: p }),
   }));
 }
 
 // ---------------------------------------------------------------- archives
-function writeArchive({ base, heading, sub, list }) {
+function writeArchive({ base, heading, sub, list, showSort = true }) {
   const pageCount = Math.max(1, Math.ceil(list.length / PER_PAGE));
   for (let n = 1; n <= pageCount; n++) {
     const slice = list.slice((n - 1) * PER_PAGE, n * PER_PAGE);
@@ -144,7 +151,7 @@ function writeArchive({ base, heading, sub, list }) {
       noindex: n > 1,
       content: T.archivePage({
         heading, sub: n === 1 ? sub : `Page ${n} of ${pageCount}`,
-        posts: slice,
+        posts: slice, showSort, base,
         pagination: T.paginate({ base, page: n, pages: pageCount }),
       }),
     }));
