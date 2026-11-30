@@ -570,29 +570,63 @@ async function renderTerms() {
 // ---------------------------------------------------------------- users
 async function renderUsers() {
   const { users } = await api('/users');
+  const isAdmin = state.me?.role === 'admin';
+
   $('#screen').innerHTML = `
     <div class="page-head"><h1>Users</h1></div>
+    <p class="muted" style="margin-top:-8px">
+      The portrait and byline appear beside every story this person writes, and on the
+      homepage contributor row. Saving one queues a rebuild of their pages.
+    </p>
     <table class="wp-list-table">
-      <thead><tr><th class="column-title">Username</th><th>Name</th><th>Email</th><th>Role</th><th>Posts</th><th>Can sign in</th></tr></thead>
-      <tbody>${users.map((u) => `
-        <tr>
-          <td class="column-title"><span class="row-title">${esc(u.login)}</span></td>
-          <td>${esc(u.display_name)}</td>
-          <td>${esc(u.email || '—')}</td>
-          <td>
-            <select data-user-role="${u.id}" ${state.me?.role === 'admin' ? '' : 'disabled'}>
-              ${['admin', 'editor', 'author', 'subscriber'].map((r) =>
-                `<option value="${r}"${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}
-            </select>
-          </td>
-          <td>${u.posts}</td>
-          <td>${u.can_sign_in ? 'Yes' : '<span class="muted">No password set</span>'}</td>
-        </tr>`).join('')}
-      </tbody>
+      <thead><tr>
+        <th style="width:90px">Photo</th><th class="column-title">Name</th>
+        <th style="width:260px">Byline</th><th>Role</th><th>Posts</th><th>Can sign in</th>
+      </tr></thead>
+      <tbody>${users.map(userRow).join('')}</tbody>
     </table>
     <p class="muted">Passwords are set from the command line with
-      <code>node scripts/set-password.mjs &lt;username&gt;</code> — WordPress password hashes were not migrated.</p>`;
+      <code>node scripts/set-password.mjs &lt;username&gt; --remote</code> —
+      WordPress password hashes were not migrated.</p>`;
 
+  // portrait
+  for (const button of document.querySelectorAll('[data-avatar]')) {
+    button.addEventListener('click', async () => {
+      const id = button.dataset.avatar;
+      const picked = await pickMedia();
+      if (!picked) return;
+      try {
+        await api(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ avatar_media_id: picked.id }) });
+        toast('Portrait set. The author\u2019s pages will rebuild on the next publish.');
+        router();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+  for (const button of document.querySelectorAll('[data-avatar-clear]')) {
+    button.addEventListener('click', async () => {
+      try {
+        await api(`/users/${button.dataset.avatarClear}`, { method: 'PUT', body: JSON.stringify({ avatar_media_id: null }) });
+        toast('Portrait removed.');
+        router();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
+  // byline — saved on blur or Enter, so there is no separate Save button
+  for (const input of document.querySelectorAll('[data-role-title]')) {
+    const save = async () => {
+      if (input.value === input.defaultValue) return;
+      try {
+        await api(`/users/${input.dataset.roleTitle}`, { method: 'PUT', body: JSON.stringify({ role_title: input.value }) });
+        input.defaultValue = input.value;
+        toast('Byline saved.');
+      } catch (err) { toast(err.message, 'error'); input.value = input.defaultValue; }
+    };
+    input.addEventListener('blur', save);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+  }
+
+  // role
   for (const select of document.querySelectorAll('[data-user-role]')) {
     select.addEventListener('change', async () => {
       try {
@@ -601,7 +635,45 @@ async function renderUsers() {
       } catch (err) { toast(err.message, 'error'); router(); }
     });
   }
+
+  function userRow(u) {
+    const canEditProfile = isAdmin || state.me?.id === u.id || ['admin', 'editor'].includes(state.me?.role);
+    return `
+    <tr>
+      <td>
+        <div class="avatar-cell">
+          ${u.avatar_key
+            ? `<img src="/media/${esc(u.avatar_key)}" alt="">`
+            : `<span class="avatar-initials">${esc(initialsOf(u.display_name))}</span>`}
+        </div>
+        ${canEditProfile ? `<div class="row-actions" style="visibility:visible">
+          <span><button class="button-link" data-avatar="${u.id}">${u.avatar_key ? 'Change' : 'Set photo'}</button></span>
+          ${u.avatar_key ? `<span class="delete"><button class="button-link" data-avatar-clear="${u.id}">Remove</button></span>` : ''}
+        </div>` : ''}
+      </td>
+      <td class="column-title">
+        <span class="row-title">${esc(u.display_name)}</span>
+        <div class="muted">${esc(u.login)} &middot; ${esc(u.email || 'no email')}</div>
+      </td>
+      <td>
+        <input type="text" data-role-title="${u.id}" value="${esc(u.role_title || '')}"
+               placeholder="Contributor, Saharan Styles" style="width:100%"
+               ${canEditProfile ? '' : 'disabled'}>
+      </td>
+      <td>
+        <select data-user-role="${u.id}" ${isAdmin ? '' : 'disabled'}>
+          ${['admin', 'editor', 'author', 'subscriber'].map((r) =>
+            `<option value="${r}"${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}
+        </select>
+      </td>
+      <td>${u.posts}</td>
+      <td>${u.can_sign_in ? 'Yes' : '<span class="muted">No password set</span>'}</td>
+    </tr>`;
+  }
 }
+
+const initialsOf = (name) =>
+  String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
 // ---------------------------------------------------------------- boot
 function updatePendingBadge(n) {

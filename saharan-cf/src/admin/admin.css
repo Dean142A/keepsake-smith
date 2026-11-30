@@ -223,3 +223,14 @@ tr:hover .row-actions, tr:focus-within .row-actions { visibility: visible; }
   #wpbody { margin-left: 0; }
   .edit-layout { grid-template-columns: 1fr; }
 }
+
+/* ----------------------------------------------------------------- avatars */
+.avatar-cell {
+  width: 64px; height: 64px; border-radius: 50%; overflow: hidden;
+  background: #f0f0f1; border: 1px solid var(--wp-border);
+}
+.avatar-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-initials {
+  width: 100%; height: 100%; display: grid; place-items: center;
+  font-size: 22px; color: #8c8f94;
+}

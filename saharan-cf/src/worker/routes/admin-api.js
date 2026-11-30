@@ -153,23 +153,53 @@ export async function handleAdminApi(request, env, ctx, path) {
   // ---------------------------------------------------------------- users
   if (path === '/users' && method === 'GET') {
     const { results } = await env.DB.prepare(
-      `SELECT u.id, u.login, u.slug, u.display_name, u.email, u.role,
+      `SELECT u.id, u.login, u.slug, u.display_name, u.email, u.role, u.role_title,
+              u.avatar_media_id, m.r2_key AS avatar_key,
               (u.password_hash IS NOT NULL) AS can_sign_in,
               (SELECT count(*) FROM posts p WHERE p.author_id = u.id AND p.type='post') AS posts
-         FROM users u ORDER BY u.display_name`,
+         FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
+        ORDER BY u.display_name`,
     ).all();
     return json({ users: results || [] });
   }
 
   const userMatch = path.match(/^\/users\/(\d+)$/);
   if (userMatch && method === 'PUT') {
-    if (!can(user, 'manageUsers')) return bad('Not allowed', 403);
     const id = Number(userMatch[1]);
     const body = await request.json().catch(() => ({}));
-    const role = ['admin', 'editor', 'author', 'subscriber'].includes(body.role) ? body.role : null;
-    if (!role) return bad('bad role');
-    if (id === user.id && role !== 'admin') return bad('You cannot remove your own admin role', 400);
-    await env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(role, id).run();
+    const sets = [];
+    const binds = [];
+
+    // The role itself is an admin-only change; a profile is not.
+    if (body.role !== undefined) {
+      if (!can(user, 'manageUsers')) return bad('Not allowed', 403);
+      if (!['admin', 'editor', 'author', 'subscriber'].includes(body.role)) return bad('bad role');
+      if (id === user.id && body.role !== 'admin') return bad('You cannot remove your own admin role', 400);
+      sets.push('role = ?'); binds.push(body.role);
+    }
+
+    // Anyone who can write may set their own byline; editors may set anyone's.
+    const ownProfile = id === user.id;
+    if (body.role_title !== undefined || body.avatar_media_id !== undefined) {
+      if (!ownProfile && !can(user, 'moderate')) return bad('You can only edit your own profile.', 403);
+    }
+    if (body.role_title !== undefined) {
+      sets.push('role_title = ?');
+      binds.push(String(body.role_title).trim().slice(0, 120) || null);
+    }
+    if (body.avatar_media_id !== undefined) {
+      const mediaId = body.avatar_media_id === null ? null : Number(body.avatar_media_id);
+      if (mediaId !== null) {
+        const hit = await env.DB.prepare('SELECT id FROM media WHERE id = ?').bind(mediaId).first();
+        if (!hit) return bad('That image is not in the media library.', 400);
+      }
+      sets.push('avatar_media_id = ?'); binds.push(mediaId);
+    }
+
+    if (!sets.length) return bad('Nothing to change');
+    await env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...binds, id).run();
+    // The byline and portrait appear on every post by this author.
+    await queueAuthorRebuild(env, id);
     return json({ ok: true });
   }
 
@@ -188,6 +218,19 @@ export async function handleAdminApi(request, env, ctx, path) {
   }
 
   return bad('Not found', 404);
+}
+
+/** A changed byline or portrait restates every page that shows this author. */
+async function queueAuthorRebuild(env, authorId) {
+  const author = await env.DB.prepare('SELECT slug FROM users WHERE id = ?').bind(authorId).first();
+  const { results } = await env.DB.prepare(
+    `SELECT slug FROM posts WHERE author_id = ? AND status = 'publish' AND type = 'post'`,
+  ).bind(authorId).all();
+  const paths = ['/', '/all/', ...(author?.slug ? [`/author/${author.slug}/`] : []),
+    ...(results || []).map((r) => `/${r.slug}/`)];
+  const at = new Date().toISOString();
+  const stmt = env.DB.prepare('INSERT INTO rebuild_queue (path, reason, queued_at) VALUES (?, ?, ?)');
+  await env.DB.batch(paths.map((p) => stmt.bind(p, `author ${authorId} profile`, at)));
 }
 
 // ------------------------------------------------------------------ login
