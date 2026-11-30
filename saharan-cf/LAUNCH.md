@@ -114,6 +114,27 @@ the admin queues the stale paths and fires the hook.
 paths; with an empty queue or no `dist/` it does a full build. `FULL_BUILD=1`
 forces one.
 
+### Checking a build actually deployed
+
+A green tick in the dashboard means the build finished, not that the Worker
+changed. Compare the version id:
+
+```bash
+npx wrangler deployments list | tail -20
+```
+
+A Workers Build shows a **source other than "Unknown (deployment)"** — that
+phrase means somebody ran `wrangler deploy` by hand. A new version id with a
+build source, and an empty `rebuild_queue`, is the proof:
+
+```bash
+npx wrangler d1 execute saharanstyles --remote --command "SELECT count(*) AS pending FROM rebuild_queue WHERE done_at IS NULL;"
+```
+
+Note that connecting the repository does not build anything. Workers Builds
+waits for the next push to the tracked branch, so the first run needs either a
+commit or the dashboard's Retry button.
+
 ### Verified from a clean clone
 
 The exact sequence Workers Builds runs — `git clone`, `npm ci`,
