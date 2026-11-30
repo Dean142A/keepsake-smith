@@ -9,11 +9,14 @@ const VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 export async function verifyTurnstile(env, token, request) {
   const secret = env.TURNSTILE_SECRET_KEY;
 
-  if (!secret) {
-    const host = new URL(request.url).hostname;
-    const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');
-    return { ok: isLocal, reason: isLocal ? 'dev-bypass' : 'not-configured' };
-  }
+  // The bypass is an explicit flag, never inferred from the hostname: once
+  // routes are configured, `wrangler dev` rewrites the request URL to the
+  // production host, so a host check silently never fires locally. The flag
+  // is passed by `npm run dev` and is absent from wrangler.toml, so it cannot
+  // be switched on in production by accident.
+  if (env.ALLOW_FORMS_WITHOUT_TURNSTILE === 'true') return { ok: true, reason: 'dev-bypass' };
+
+  if (!secret) return { ok: false, reason: 'not-configured' };
   if (!token) return { ok: false, reason: 'missing-token' };
 
   const body = new FormData();

@@ -90,6 +90,7 @@ const routes = {
   pages: (p) => renderPosts(p, 'page'),
   media: renderMedia,
   comments: renderComments,
+  messages: renderMessages,
   terms: renderTerms,
   users: renderUsers,
   edit: renderEditor,
@@ -121,12 +122,14 @@ window.addEventListener('hashchange', router);
 async function renderDashboard() {
   const s = await api('/summary');
   state.summary = s;
-  updatePendingBadge(s.pendingComments);
+  updateBadge('#pending-count', s.pendingComments);
+  updateBadge('#message-count', s.newMessages);
   $('#screen').innerHTML = `
     <div class="page-head"><h1>Dashboard</h1></div>
     <div class="dashboard-cards">
       ${card('Posts', s.posts, `${s.published} published · ${s.drafts} drafts`, '#/posts')}
       ${card('Comments awaiting review', s.pendingComments, s.pendingComments ? 'Needs your attention' : 'All clear', '#/comments')}
+      ${card('Unread messages', s.newMessages, s.newMessages ? 'From the Contact page' : 'Nothing waiting', '#/messages')}
       ${card('Media items', s.media, 'In the library', '#/media')}
       ${card('Users', s.users, 'With an account', '#/users')}
     </div>
@@ -511,6 +514,67 @@ const commentRow = (c) => `
     <td>${fmtDate(c.created_at)}</td>
   </tr>`;
 
+// ---------------------------------------------------------------- messages
+async function renderMessages({ params }) {
+  const status = params.get('status') || 'new';
+  const { messages, counts } = await api(`/messages?status=${status}`);
+  const tab = (s) =>
+    `<li><a href="#/messages?status=${s}" class="${s === status ? 'current' : ''}">${s} <span class="muted">(${counts[s] || 0})</span></a></li>`;
+
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>Messages</h1></div>
+    <p class="muted" style="margin-top:-8px">
+      Sent from the Contact page. Every message is stored here whether or not the
+      mail provider is configured, so nothing is lost.
+    </p>
+    <ul class="subsubsub">${['new', 'read', 'archived'].map(tab).join('')}</ul>
+    <table class="wp-list-table">
+      <thead><tr>
+        <th style="width:220px">From</th><th class="column-title">Message</th>
+        <th style="width:130px">Received</th><th style="width:90px">Emailed</th>
+      </tr></thead>
+      <tbody>${messages.length ? messages.map(messageRow).join('')
+        : `<tr><td colspan="4">No ${esc(status)} messages.</td></tr>`}</tbody>
+    </table>`;
+
+  for (const button of document.querySelectorAll('[data-message-action]')) {
+    button.addEventListener('click', async () => {
+      const { messageId, messageAction } = button.dataset;
+      try {
+        if (messageAction === 'delete') {
+          if (!confirm('Delete this message permanently? This cannot be undone.')) return;
+          await api(`/messages/${messageId}`, { method: 'DELETE' });
+        } else {
+          await api(`/messages/${messageId}`, { method: 'PUT', body: JSON.stringify({ status: messageAction }) });
+        }
+        toast('Message updated.');
+        router();
+        refreshSummary();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+}
+
+const messageRow = (m) => `
+  <tr>
+    <td>
+      <strong>${esc(m.name)}</strong><br>
+      <a href="mailto:${esc(m.email)}">${esc(m.email)}</a>
+    </td>
+    <td class="column-title">
+      <div class="comment-text">${esc(m.message)}</div>
+      <div class="row-actions">
+        <span><a href="mailto:${esc(m.email)}?subject=${encodeURIComponent('Re: your message to Saharan Styles')}">Reply</a></span>
+        ${m.status !== 'read' ? `<span><button class="button-link" data-message-action="read" data-message-id="${m.id}">Mark read</button></span>` : ''}
+        ${m.status !== 'new' ? `<span><button class="button-link" data-message-action="new" data-message-id="${m.id}">Mark unread</button></span>` : ''}
+        ${m.status !== 'archived' ? `<span><button class="button-link" data-message-action="archived" data-message-id="${m.id}">Archive</button></span>` : ''}
+        <span class="delete"><button class="button-link" data-message-action="delete" data-message-id="${m.id}">Delete</button></span>
+      </div>
+    </td>
+    <td>${fmtDate(m.created_at)}</td>
+    <td>${m.emailed ? 'Yes' : '<span class="muted">Stored only</span>'}</td>
+  </tr>`;
+
 // ---------------------------------------------------------------- terms
 async function renderTerms() {
   state.terms = [];
@@ -676,8 +740,9 @@ const initialsOf = (name) =>
   String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
 // ---------------------------------------------------------------- boot
-function updatePendingBadge(n) {
-  const el = $('#pending-count');
+function updateBadge(id, n) {
+  const el = $(id);
+  if (!el) return;
   el.hidden = !n;
   el.textContent = n;
 }
@@ -686,7 +751,8 @@ async function refreshSummary() {
   try {
     const s = await api('/summary');
     state.summary = s;
-    updatePendingBadge(s.pendingComments);
+    updateBadge('#pending-count', s.pendingComments);
+    updateBadge('#message-count', s.newMessages);
   } catch { /* not signed in */ }
 }
 

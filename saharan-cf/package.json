@@ -6,7 +6,7 @@
     "export": "scripts/export-mysql.sh",
     "convert": "node scripts/convert.mjs",
     "seed:local": "scripts/seed-local.sh",
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --local --var ALLOW_FORMS_WITHOUT_TURNSTILE:true",
     "deploy": "wrangler deploy --env production",
     "build": "node src/build/build.mjs --clean --out dist",
     "build:incremental": "node src/build/build.mjs --out dist",

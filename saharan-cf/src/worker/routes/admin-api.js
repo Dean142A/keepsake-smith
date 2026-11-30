@@ -46,10 +46,11 @@ export async function handleAdminApi(request, env, ctx, path) {
       env.DB.prepare('SELECT count(*) n FROM users').first(),
     ]);
     const queued = await env.DB.prepare('SELECT count(*) n FROM rebuild_queue WHERE done_at IS NULL').first();
+    const messages = await env.DB.prepare("SELECT count(*) n FROM contact_messages WHERE status = 'new'").first();
     return json({
       posts: posts?.n ?? 0, published: posts?.pub ?? 0, drafts: posts?.draft ?? 0,
       pendingComments: pending?.n ?? 0, media: media?.n ?? 0, users: users?.n ?? 0,
-      queuedRebuilds: queued?.n ?? 0,
+      queuedRebuilds: queued?.n ?? 0, newMessages: messages?.n ?? 0,
     });
   }
 
@@ -93,6 +94,40 @@ export async function handleAdminApi(request, env, ctx, path) {
     await env.DB.prepare('UPDATE comments SET status = ? WHERE id = ?').bind(status, id).run();
     // Comments render client-side, so approving one needs no rebuild.
     return json({ ok: true, post_id: row?.post_id ?? null });
+  }
+
+  // ------------------------------------------------------- contact messages
+  if (path === '/messages' && method === 'GET') {
+    if (!can(user, 'moderate')) return bad('Not allowed', 403);
+    const status = url.searchParams.get('status') || 'new';
+    const { results } = await env.DB.prepare(
+      `SELECT id, name, email, message, created_at, emailed, status
+         FROM contact_messages WHERE status = ?
+        ORDER BY created_at DESC LIMIT 200`,
+    ).bind(status).all();
+    const counts = await env.DB.prepare(
+      `SELECT status, count(*) AS n FROM contact_messages GROUP BY status`,
+    ).all();
+    return json({
+      messages: results || [],
+      counts: Object.fromEntries((counts.results || []).map((r) => [r.status, r.n])),
+    });
+  }
+
+  const messageMatch = path.match(/^\/messages\/(\d+)$/);
+  if (messageMatch) {
+    if (!can(user, 'moderate')) return bad('Not allowed', 403);
+    const id = Number(messageMatch[1]);
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM contact_messages WHERE id = ?').bind(id).run();
+      return json({ ok: true });
+    }
+    if (method === 'PUT') {
+      const body = await request.json().catch(() => ({}));
+      if (!['new', 'read', 'archived'].includes(body.status)) return bad('bad status');
+      await env.DB.prepare('UPDATE contact_messages SET status = ? WHERE id = ?').bind(body.status, id).run();
+      return json({ ok: true });
+    }
   }
 
   // ---------------------------------------------------------------- media
