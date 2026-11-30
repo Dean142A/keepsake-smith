@@ -4,7 +4,12 @@
 // WordPress phpass hashes are deliberately NOT migrated; passwords are set
 // fresh with scripts/set-password.mjs.
 
-const ITERATIONS = 210000; // OWASP 2024 guidance for PBKDF2-SHA256
+// Workers' WebCrypto refuses more than 100000 PBKDF2 iterations
+// ("iteration counts above 100000 are not supported"). Miniflare does not,
+// so a higher count passes locally and then 500s in production. 100000 is
+// the platform maximum, and PBKDF2 is the only KDF Workers offers.
+const ITERATIONS = 100000;
+const MAX_ITERATIONS = 100000;
 const KEY_LEN = 32;
 const SESSION_DAYS = 14;
 
@@ -30,6 +35,12 @@ export async function hashPassword(password) {
 export async function verifyPassword(password, stored) {
   if (!stored || !stored.startsWith('pbkdf2$')) return false;
   const [, iter, salt, want] = stored.split('$');
+  // A hash written with a higher count than Workers will run cannot be
+  // verified here. Fail closed rather than throwing a 500 at the caller.
+  if (Number(iter) > MAX_ITERATIONS) {
+    console.error(`stored hash uses ${iter} iterations; Workers caps at ${MAX_ITERATIONS}. Re-run scripts/set-password.mjs.`);
+    return false;
+  }
   const bits = await derive(password, fromHex(salt), Number(iter));
   return timingSafeEqual(toHex(bits), want);
 }

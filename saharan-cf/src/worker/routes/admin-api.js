@@ -241,9 +241,16 @@ async function login(request, env) {
   const password = String(body.password || '');
   if (!login || !password) return bad('Enter your username and password.');
 
+  // Two migrated accounts share one email address, so "login OR email" can
+  // match either row. Prefer an exact username, then an account that actually
+  // has a password, so signing in by email cannot land on the wrong one.
   const row = await env.DB.prepare(
-    'SELECT id, login, slug, display_name, email, role, password_hash FROM users WHERE login = ? OR email = ?',
-  ).bind(login, login).first();
+    `SELECT id, login, slug, display_name, email, role, password_hash
+       FROM users
+      WHERE login = ?1 OR email = ?1
+      ORDER BY (login = ?1) DESC, (password_hash IS NOT NULL) DESC, id ASC
+      LIMIT 1`,
+  ).bind(login).first();
 
   // Always run a verification so a missing user and a wrong password cost the
   // same time and cannot be told apart.

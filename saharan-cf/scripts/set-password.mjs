@@ -7,11 +7,12 @@
 // without echoing and is never passed as an argument, so it stays out of your
 // shell history and out of `ps`.
 
-import { createInterface } from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { stdin, stdout } from 'node:process';
 
-const ITERATIONS = 210000;
+// Must match src/worker/lib/auth.js, and Workers refuses anything above
+// 100000 — a hash written with more cannot be verified in production.
+const ITERATIONS = 100000;
 const KEY_LEN = 32;
 
 const [login, ...flags] = process.argv.slice(2);
@@ -31,16 +32,61 @@ async function hash(password) {
   return ['pbkdf2', ITERATIONS, toHex(salt), toHex(bits)].join('$');
 }
 
+/** Lines from a pipe, read once; empty when stdin is a terminal. */
+const pipedLines = stdin.isTTY ? [] : (await readAllStdin()).split('\n');
+
+function readAllStdin() {
+  return new Promise((resolve) => {
+    let data = '';
+    stdin.setEncoding('utf8');
+    stdin.on('data', (c) => { data += c; });
+    stdin.on('end', () => resolve(data));
+  });
+}
+
 function askHidden(prompt) {
   return new Promise((resolve) => {
-    const rl = createInterface({ input: stdin, output: stdout, terminal: true });
+    // Read raw from the tty rather than through readline. Mixing a `data`
+    // listener with readline meant both consumed the keystrokes, and after the
+    // first rl.close() the second read came back mangled — so two identical
+    // passwords reported "Those do not match".
+    if (!stdin.isTTY) {
+      // Piped input (how this gets tested): stdin is read once up front and
+      // handed out a line at a time, because a readline interface per call
+      // would swallow the whole buffer on the first read and leave the second
+      // waiting forever.
+      resolve(pipedLines.shift() ?? '');
+      return;
+    }
+
     stdout.write(prompt);
-    const onData = (char) => {
-      if (['\n', '\r', '\u0004'].includes(String(char))) stdin.removeListener('data', onData);
-      else stdout.write('\u001b[2K\u001b[200D' + prompt); // redraw without the characters
+    const wasRaw = stdin.isRaw;
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding('utf8');
+
+    let buf = '';
+    const done = (value) => {
+      stdin.removeListener('data', onData);
+      stdin.setRawMode(wasRaw);
+      stdin.pause();
+      stdout.write('\n');
+      resolve(value);
+    };
+    const onData = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === '\r' || ch === '\n' || ch === '\u0004') return done(buf);
+        if (ch === '\u0003') {                       // Ctrl-C
+          stdin.setRawMode(wasRaw);
+          stdout.write('\n');
+          process.exit(130);
+        }
+        if (ch === '\u007f' || ch === '\b') { buf = buf.slice(0, -1); continue; }
+        if (ch < ' ') continue;                      // ignore other control keys
+        buf += ch;
+      }
     };
     stdin.on('data', onData);
-    rl.question('', (answer) => { rl.close(); stdout.write('\n'); resolve(answer); });
   });
 }
 
