@@ -1,0 +1,639 @@
+// The dashboard. Vanilla JS, no framework, no build step — the whole thing is
+// one module so the client's admin loads as fast as the static site does.
+
+const API = '/api/admin';
+const $ = (sel, root = document) => root.querySelector(sel);
+
+export const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const state = { me: null, summary: null, terms: [] };
+
+// ---------------------------------------------------------------- transport
+async function api(path, options = {}) {
+  const res = await fetch(API + path, {
+    credentials: 'same-origin',
+    headers: options.body && !(options.body instanceof FormData) ? { 'content-type': 'application/json' } : undefined,
+    ...options,
+  });
+  if (res.status === 401) { showLogin(); throw new Error('Not signed in'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function toast(message, kind = 'success') {
+  const el = document.createElement('p');
+  el.className = `notice notice-${kind}`;
+  el.textContent = message;
+  $('#toast').append(el);
+  setTimeout(() => el.remove(), 5000);
+}
+
+const fmtDate = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(String(iso).replace(' ', 'T'));
+  return Number.isNaN(+d) ? String(iso).slice(0, 10)
+    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+};
+
+const badge = (status) => `<span class="badge badge-${esc(status)}">${esc(status)}</span>`;
+
+// ---------------------------------------------------------------- shell
+function showLogin() {
+  $('#login').hidden = false;
+  $('#adminmenu').hidden = true;
+  $('#wpbody').hidden = true;
+  document.body.classList.remove('ready');
+}
+
+function showApp() {
+  $('#login').hidden = true;
+  $('#adminmenu').hidden = false;
+  $('#wpbody').hidden = false;
+  document.body.classList.add('ready');
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#login-error');
+  err.hidden = true;
+  const button = $('#login-form button');
+  button.disabled = true;
+  try {
+    const { user } = await api('/login', {
+      method: 'POST',
+      body: JSON.stringify({ login: $('#login-user').value, password: $('#login-pass').value }),
+    });
+    state.me = user;
+    $('#login-pass').value = '';
+    showApp();
+    await boot();
+  } catch (e2) {
+    err.textContent = e2.message;
+    err.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('#logout').addEventListener('click', async () => {
+  await api('/logout', { method: 'POST' }).catch(() => {});
+  location.hash = '';
+  showLogin();
+});
+
+// ---------------------------------------------------------------- routing
+const routes = {
+  dashboard: renderDashboard,
+  posts: renderPosts,
+  pages: (p) => renderPosts(p, 'page'),
+  media: renderMedia,
+  comments: renderComments,
+  terms: renderTerms,
+  users: renderUsers,
+  edit: renderEditor,
+};
+
+function parseHash() {
+  const [path, query] = location.hash.replace(/^#\/?/, '').split('?');
+  const parts = path.split('/').filter(Boolean);
+  return { name: parts[0] || 'dashboard', arg: parts[1], params: new URLSearchParams(query || '') };
+}
+
+async function router() {
+  const { name, arg, params } = parseHash();
+  const render = routes[name] || renderDashboard;
+  for (const li of document.querySelectorAll('#adminmenu li')) {
+    li.classList.toggle('current', li.dataset.route === name);
+  }
+  $('#screen').innerHTML = '<p><span class="spinner"></span></p>';
+  try {
+    await render({ arg, params });
+  } catch (err) {
+    $('#screen').innerHTML = `<div class="notice notice-error"><p>${esc(err.message)}</p></div>`;
+  }
+}
+
+window.addEventListener('hashchange', router);
+
+// ---------------------------------------------------------------- screens
+async function renderDashboard() {
+  const s = await api('/summary');
+  state.summary = s;
+  updatePendingBadge(s.pendingComments);
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>Dashboard</h1></div>
+    <div class="dashboard-cards">
+      ${card('Posts', s.posts, `${s.published} published · ${s.drafts} drafts`, '#/posts')}
+      ${card('Comments awaiting review', s.pendingComments, s.pendingComments ? 'Needs your attention' : 'All clear', '#/comments')}
+      ${card('Media items', s.media, 'In the library', '#/media')}
+      ${card('Users', s.users, 'With an account', '#/users')}
+    </div>
+    <div class="postbox" style="margin-top:20px">
+      <div class="postbox-header"><h2>Publishing</h2></div>
+      <div class="inside">
+        <p class="muted">Publishing a post rebuilds only that post, its archives and the homepage.
+        ${s.queuedRebuilds ? `<strong>${s.queuedRebuilds}</strong> path(s) are queued for the next build.` : 'Nothing is queued.'}</p>
+        <button class="button" id="deploy-now">Rebuild the site now</button>
+      </div>
+    </div>`;
+  $('#deploy-now').addEventListener('click', deployNow);
+}
+
+const card = (label, value, sub, href) => `
+  <div class="postbox"><div class="inside">
+    <h2><a href="${href}">${esc(label)}</a></h2>
+    <div class="stat">${esc(value)}</div>
+    <p class="muted">${esc(sub)}</p>
+  </div></div>`;
+
+async function deployNow(e) {
+  const button = e.currentTarget;
+  button.disabled = true;
+  try {
+    const res = await api('/deploy', { method: 'POST' });
+    toast(res.ok ? 'Build started.' : `Could not start a build: ${res.reason}`, res.ok ? 'success' : 'error');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function renderPosts({ params }, type = 'post') {
+  const status = params.get('status') || 'all';
+  const page = Number(params.get('page')) || 1;
+  const data = await api(`/posts?type=${type}&status=${status}&page=${page}`);
+  const label = type === 'page' ? 'Pages' : 'Posts';
+
+  $('#screen').innerHTML = `
+    <div class="page-head">
+      <h1>${label}</h1>
+      <button class="button button-small" id="add-new">Add New</button>
+    </div>
+    <ul class="subsubsub">
+      ${['all', 'publish', 'draft', 'pending'].map((s) =>
+        `<li><a href="#/${type === 'page' ? 'pages' : 'posts'}?status=${s}" class="${s === status ? 'current' : ''}">${s === 'all' ? 'All' : esc(s)}</a></li>`).join('')}
+    </ul>
+    <table class="wp-list-table">
+      <thead><tr>
+        <th class="column-title">Title</th><th>Author</th><th>Categories</th><th>Comments</th><th>Date</th>
+      </tr></thead>
+      <tbody>
+        ${data.posts.length ? data.posts.map(postRow).join('') : '<tr><td colspan="5">Nothing here yet.</td></tr>'}
+      </tbody>
+    </table>
+    ${pager(data, type === 'page' ? 'pages' : 'posts', status)}`;
+
+  $('#add-new').addEventListener('click', async () => {
+    const res = await api('/posts', { method: 'POST', body: JSON.stringify({ title: 'Untitled', type }) });
+    location.hash = `#/edit/${res.id}`;
+  });
+}
+
+const postRow = (p) => `
+  <tr>
+    <td class="column-title">
+      <a class="row-title" href="#/edit/${p.id}">${esc(p.title)}</a>
+      ${p.status !== 'publish' ? ` <span class="post-state">— ${esc(p.status)}</span>` : ''}
+      <div class="row-actions">
+        <span><a href="#/edit/${p.id}">Edit</a></span>
+        <span><a href="/${esc(p.slug)}/" target="_blank" rel="noopener">View</a></span>
+      </div>
+    </td>
+    <td>${esc(p.author_name || '—')}</td>
+    <td>${esc(p.categories || '—')}</td>
+    <td>${p.pending_comments ? `<strong>${p.pending_comments}</strong> pending` : '—'}</td>
+    <td>${badge(p.status)}<br><span class="muted">${fmtDate(p.published_at || p.updated_at)}</span></td>
+  </tr>`;
+
+const pager = (data, route, status) => data.pages > 1 ? `
+  <div class="tablenav">
+    <span class="muted">Page ${data.page} of ${data.pages}</span>
+    <span>
+      ${data.page > 1 ? `<a class="button button-small" href="#/${route}?status=${status}&page=${data.page - 1}">&laquo; Previous</a>` : ''}
+      ${data.page < data.pages ? `<a class="button button-small" href="#/${route}?status=${status}&page=${data.page + 1}">Next &raquo;</a>` : ''}
+    </span>
+  </div>` : '';
+
+// ---------------------------------------------------------------- editor
+async function renderEditor({ arg }) {
+  const id = Number(arg);
+  const [{ post, terms, featured }, allTerms] = await Promise.all([api(`/posts/${id}`), loadTerms()]);
+  const selected = new Set(terms.map((t) => t.id));
+
+  $('#screen').innerHTML = `
+    <div class="page-head">
+      <h1>Edit ${post.type === 'page' ? 'Page' : 'Post'}</h1>
+      <a class="button button-small" href="/${esc(post.slug)}/" target="_blank" rel="noopener">View</a>
+    </div>
+    <form class="edit-layout" id="editor">
+      <div>
+        <input id="post-title" type="text" value="${esc(post.title)}" placeholder="Add title" aria-label="Title">
+        <p class="muted">Permalink: <code>/${esc(post.slug)}/</code>
+          <button type="button" class="button-link" id="edit-slug">Edit</button></p>
+        <div class="editor-toolbar">
+          ${['h2', 'h3', 'p', 'strong', 'em', 'a', 'ul', 'blockquote'].map((t) =>
+            `<button type="button" class="button button-small" data-tag="${t}">${t}</button>`).join('')}
+          <button type="button" class="button button-small" id="insert-media">Add Media</button>
+        </div>
+        <textarea id="post-content" spellcheck="true" aria-label="Content">${esc(post.content_html)}</textarea>
+        <div class="postbox" style="margin-top:16px">
+          <div class="postbox-header"><h2>Excerpt</h2></div>
+          <div class="inside"><textarea id="post-excerpt" rows="3" style="width:100%">${esc(post.excerpt || '')}</textarea></div>
+        </div>
+        <div class="postbox">
+          <div class="postbox-header"><h2>Search engines</h2></div>
+          <div class="inside">
+            <label for="seo-title">SEO title</label>
+            <input id="seo-title" type="text" style="width:100%" value="${esc(post.seo_title || '')}" placeholder="${esc(post.title)}">
+            <label for="seo-desc" style="margin-top:8px">Meta description</label>
+            <textarea id="seo-desc" rows="2" style="width:100%" placeholder="Falls back to the excerpt">${esc(post.seo_description || '')}</textarea>
+          </div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="postbox">
+          <div class="postbox-header"><h2>Publish</h2></div>
+          <div class="inside submitbox">
+            <div class="row"><span>Status</span>
+              <select id="post-status">
+                ${['draft', 'pending', 'publish', 'private'].map((s) =>
+                  `<option value="${s}"${post.status === s ? ' selected' : ''}>${s}</option>`).join('')}
+              </select>
+            </div>
+            <div class="row"><span>Comments</span>
+              <label style="font-weight:400"><input type="checkbox" id="comments-open" ${post.comments_open ? 'checked' : ''}> Allow</label>
+            </div>
+            <div class="row">
+              <button type="button" class="button" id="save-draft">Save</button>
+              <button type="submit" class="button button-primary" id="publish">${post.status === 'publish' ? 'Update' : 'Publish'}</button>
+            </div>
+            <p class="muted" id="save-state"></p>
+          </div>
+        </div>
+
+        <div class="postbox">
+          <div class="postbox-header"><h2>Featured image</h2></div>
+          <div class="inside">
+            <div class="featured-preview" id="featured-preview"></div>
+            <button type="button" class="button button-small" id="pick-featured" style="margin-top:8px">Set featured image</button>
+            <button type="button" class="button button-small" id="clear-featured" style="margin-top:8px">Remove</button>
+          </div>
+        </div>
+
+        <div class="postbox">
+          <div class="postbox-header"><h2>Categories</h2></div>
+          <div class="inside"><div class="term-list" id="category-list">
+            ${allTerms.filter((t) => t.taxonomy === 'category').map((t) => termCheckbox(t, selected)).join('')}
+          </div></div>
+        </div>
+
+        <div class="postbox">
+          <div class="postbox-header"><h2>Tags</h2></div>
+          <div class="inside"><div class="term-list" id="tag-list">
+            ${allTerms.filter((t) => t.taxonomy === 'post_tag').map((t) => termCheckbox(t, selected)).join('')}
+          </div></div>
+        </div>
+      </aside>
+    </form>`;
+
+  // The post payload carries the featured image, so there is no need to hunt
+  // for it in the paginated media list (where it is usually not on page 1).
+  let featuredId = post.featured_media_id;
+  let featuredKey = featured?.r2_key || null;
+  const drawFeatured = () => {
+    const box = $('#featured-preview');
+    box.innerHTML = featuredId && featuredKey
+      ? `<img src="/media/${esc(featuredKey)}" alt="">`
+      : '<p class="muted">None set.</p>';
+  };
+  drawFeatured();
+
+  $('#pick-featured').addEventListener('click', async () => {
+    const picked = await pickMedia();
+    if (picked) { featuredId = picked.id; featuredKey = picked.r2_key; drawFeatured(); }
+  });
+  $('#clear-featured').addEventListener('click', () => { featuredId = null; featuredKey = null; drawFeatured(); });
+
+  $('#edit-slug').addEventListener('click', () => {
+    const next = prompt('Permalink slug', post.slug);
+    if (next) { post.slug = next; $('#editor').dataset.slug = next; toast('Slug will change when you save.'); }
+  });
+
+  for (const button of document.querySelectorAll('[data-tag]')) {
+    button.addEventListener('click', () => wrapSelection(button.dataset.tag));
+  }
+  $('#insert-media').addEventListener('click', async () => {
+    const picked = await pickMedia();
+    if (!picked) return;
+    insertAtCursor(`\n<figure class="wp-block-image"><img src="/media/${picked.r2_key}" alt="${esc(picked.alt || '')}"${picked.width ? ` width="${picked.width}" height="${picked.height}"` : ''} loading="lazy"></figure>\n`);
+  });
+
+  const collect = (status) => ({
+    title: $('#post-title').value,
+    slug: $('#editor').dataset.slug || post.slug,
+    content_html: $('#post-content').value,
+    excerpt: $('#post-excerpt').value,
+    seo_title: $('#seo-title').value || null,
+    seo_description: $('#seo-desc').value || null,
+    comments_open: $('#comments-open').checked,
+    featured_media_id: featuredId,
+    status,
+    term_ids: [...document.querySelectorAll('.term-list input:checked')].map((i) => Number(i.value)),
+  });
+
+  const save = async (status) => {
+    $('#save-state').textContent = 'Saving…';
+    try {
+      const res = await api(`/posts/${id}`, { method: 'PUT', body: JSON.stringify(collect(status)) });
+      $('#save-state').textContent = `Saved ${new Date().toLocaleTimeString()}`;
+      if (res.deploy?.ok) toast(`Saved. Rebuilding ${res.rebuild.queued} path(s).`);
+      else if (res.deploy && res.deploy.reason !== 'not-requested') toast(`Saved, but no build started: ${res.deploy.reason}`, 'warning');
+      else toast('Saved.');
+    } catch (err) {
+      $('#save-state').textContent = '';
+      toast(err.message, 'error');
+    }
+  };
+
+  $('#save-draft').addEventListener('click', () => save($('#post-status').value));
+  $('#editor').addEventListener('submit', (e) => { e.preventDefault(); save('publish'); $('#post-status').value = 'publish'; });
+}
+
+const termCheckbox = (t, selected) =>
+  `<label><input type="checkbox" value="${t.id}"${selected.has(t.id) ? ' checked' : ''}> ${esc(t.name)} <span class="muted">(${t.count})</span></label>`;
+
+async function loadTerms() {
+  if (!state.terms.length) state.terms = (await api('/terms')).terms;
+  return state.terms;
+}
+
+function wrapSelection(tag) {
+  const ta = $('#post-content');
+  const { selectionStart: a, selectionEnd: b, value } = ta;
+  const inner = value.slice(a, b) || '';
+  const open = tag === 'a' ? '<a href="https://">' : `<${tag}>`;
+  const text = tag === 'ul' ? `<ul>\n  <li>${inner}</li>\n</ul>` : `${open}${inner}</${tag}>`;
+  ta.setRangeText(text, a, b, 'end');
+  ta.focus();
+}
+
+function insertAtCursor(text) {
+  const ta = $('#post-content');
+  ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+  ta.focus();
+}
+
+// ---------------------------------------------------------------- media
+async function renderMedia() {
+  const data = await api('/media');
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>Media Library</h1></div>
+    <div class="dropzone" id="dropzone">
+      <p>Drop files here, or <label class="button" style="display:inline-block">Select files<input type="file" id="file-input" multiple hidden accept="image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf"></label></p>
+      <p class="muted">JPEG, PNG, GIF, WebP, AVIF or PDF, up to 25 MB. SVG uploads are not accepted.</p>
+    </div>
+    <div class="media-grid" id="media-grid">${data.media.map(mediaTile).join('')}</div>`;
+  wireUploads(() => router());
+}
+
+const mediaTile = (m) => `
+  <figure class="media-item" data-id="${m.id}" data-key="${esc(m.r2_key)}" data-w="${m.width || ''}" data-h="${m.height || ''}" data-alt="${esc(m.alt || '')}">
+    <div class="media-thumb">${/^image\//.test(m.mime_type)
+      ? `<img src="/media/${esc(m.r2_key)}" alt="${esc(m.alt || '')}" loading="lazy">`
+      : `<div style="display:grid;place-items:center;height:100%">${esc(m.mime_type)}</div>`}</div>
+    <figcaption class="media-name">${esc(m.filename)}</figcaption>
+  </figure>`;
+
+function wireUploads(onDone) {
+  const zone = $('#dropzone');
+  const input = $('#file-input');
+  if (!zone) return;
+
+  const upload = async (files) => {
+    for (const file of files) {
+      const body = new FormData();
+      body.append('file', file);
+      try {
+        await api('/media', { method: 'POST', body });
+        toast(`Uploaded ${file.name}`);
+      } catch (err) {
+        toast(`${file.name}: ${err.message}`, 'error');
+      }
+    }
+    onDone();
+  };
+
+  input?.addEventListener('change', () => upload([...input.files]));
+  zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('is-over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('is-over'));
+  zone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    zone.classList.remove('is-over');
+    upload([...e.dataTransfer.files]);
+  });
+}
+
+/** Modal media picker used by the editor. Resolves to a media row or null. */
+function pickMedia() {
+  return new Promise(async (resolve) => {
+    const { media } = await api('/media');
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;display:grid;place-items:center;padding:24px';
+    overlay.innerHTML = `
+      <div class="postbox" style="max-width:860px;width:100%;max-height:80vh;overflow:auto;margin:0">
+        <div class="postbox-header"><h2>Select media</h2><button class="button button-small" id="pm-close">Close</button></div>
+        <div class="inside"><div class="media-grid">${media.map(mediaTile).join('')}</div></div>
+      </div>`;
+    document.body.append(overlay);
+    const done = (value) => { overlay.remove(); resolve(value); };
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
+    $('#pm-close', overlay).addEventListener('click', () => done(null));
+    for (const tile of overlay.querySelectorAll('.media-item')) {
+      tile.addEventListener('click', () => done({
+        id: Number(tile.dataset.id), r2_key: tile.dataset.key,
+        width: tile.dataset.w || null, height: tile.dataset.h || null, alt: tile.dataset.alt,
+      }));
+    }
+  });
+}
+
+// ---------------------------------------------------------------- comments
+async function renderComments({ params }) {
+  const status = params.get('status') || 'pending';
+  const { comments } = await api(`/comments?status=${status}`);
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>Comments</h1></div>
+    <ul class="subsubsub">
+      ${['pending', 'approved', 'spam', 'trash'].map((s) =>
+        `<li><a href="#/comments?status=${s}" class="${s === status ? 'current' : ''}">${s}</a></li>`).join('')}
+    </ul>
+    <table class="wp-list-table">
+      <thead><tr><th>Author</th><th class="column-title">Comment</th><th>In response to</th><th>Date</th></tr></thead>
+      <tbody>${comments.length ? comments.map(commentRow).join('')
+        : '<tr><td colspan="4">No comments with this status.</td></tr>'}</tbody>
+    </table>`;
+
+  for (const button of document.querySelectorAll('[data-comment-action]')) {
+    button.addEventListener('click', async () => {
+      const { commentId, commentAction } = button.dataset;
+      try {
+        if (commentAction === 'delete') {
+          if (!confirm('Delete this comment permanently? This cannot be undone.')) return;
+          await api(`/comments/${commentId}`, { method: 'DELETE' });
+        } else {
+          await api(`/comments/${commentId}`, { method: 'PUT', body: JSON.stringify({ status: commentAction }) });
+        }
+        toast('Comment updated.');
+        router();
+        refreshSummary();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+}
+
+const commentRow = (c) => `
+  <tr>
+    <td><strong>${esc(c.author_name)}</strong><br><span class="muted">${esc(c.author_email || '')}</span></td>
+    <td class="column-title">
+      <div class="comment-text">${esc(c.content)}</div>
+      <div class="row-actions">
+        ${c.status !== 'approved' ? `<span><button class="button-link" data-comment-action="approved" data-comment-id="${c.id}">Approve</button></span>` : ''}
+        ${c.status !== 'pending' ? `<span><button class="button-link" data-comment-action="pending" data-comment-id="${c.id}">Unapprove</button></span>` : ''}
+        <span><button class="button-link" data-comment-action="spam" data-comment-id="${c.id}">Spam</button></span>
+        <span class="delete"><button class="button-link" data-comment-action="delete" data-comment-id="${c.id}">Delete</button></span>
+      </div>
+    </td>
+    <td>${c.post_slug ? `<a href="/${esc(c.post_slug)}/" target="_blank" rel="noopener">${esc(c.post_title || '')}</a>` : '—'}</td>
+    <td>${fmtDate(c.created_at)}</td>
+  </tr>`;
+
+// ---------------------------------------------------------------- terms
+async function renderTerms() {
+  state.terms = [];
+  const terms = await loadTerms();
+  const table = (taxonomy, label) => `
+    <div class="postbox">
+      <div class="postbox-header"><h2>${label}</h2></div>
+      <table class="wp-list-table" style="border:0;box-shadow:none">
+        <thead><tr><th class="column-title">Name</th><th>Slug</th><th>Count</th></tr></thead>
+        <tbody>${terms.filter((t) => t.taxonomy === taxonomy).map((t) => `
+          <tr>
+            <td class="column-title"><span class="row-title">${esc(t.name)}</span>
+              <div class="row-actions"><span class="delete"><button class="button-link" data-term-delete="${t.id}">Delete</button></span></div>
+            </td>
+            <td>${esc(t.slug)}</td><td>${t.count}</td>
+          </tr>`).join('') || '<tr><td colspan="3">None yet.</td></tr>'}
+        </tbody>
+      </table>
+    </div>`;
+
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>Categories &amp; Tags</h1></div>
+    <div class="postbox"><div class="postbox-header"><h2>Add new</h2></div>
+      <div class="inside">
+        <form id="add-term" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+          <div><label for="term-name">Name</label><input id="term-name" type="text" required></div>
+          <div><label for="term-tax">Type</label>
+            <select id="term-tax"><option value="category">Category</option><option value="post_tag">Tag</option></select>
+          </div>
+          <button class="button button-primary" type="submit">Add</button>
+        </form>
+      </div>
+    </div>
+    ${table('category', 'Categories')}
+    ${table('post_tag', 'Tags')}`;
+
+  $('#add-term').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/terms', { method: 'POST', body: JSON.stringify({ name: $('#term-name').value, taxonomy: $('#term-tax').value }) });
+      toast('Added.');
+      state.terms = [];
+      router();
+    } catch (err) { toast(err.message, 'error'); }
+  });
+
+  for (const button of document.querySelectorAll('[data-term-delete]')) {
+    button.addEventListener('click', async () => {
+      if (!confirm('Delete this term? Posts keep their content; they just lose this label.')) return;
+      await api(`/terms/${button.dataset.termDelete}`, { method: 'DELETE' }).catch((err) => toast(err.message, 'error'));
+      state.terms = [];
+      router();
+    });
+  }
+}
+
+// ---------------------------------------------------------------- users
+async function renderUsers() {
+  const { users } = await api('/users');
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>Users</h1></div>
+    <table class="wp-list-table">
+      <thead><tr><th class="column-title">Username</th><th>Name</th><th>Email</th><th>Role</th><th>Posts</th><th>Can sign in</th></tr></thead>
+      <tbody>${users.map((u) => `
+        <tr>
+          <td class="column-title"><span class="row-title">${esc(u.login)}</span></td>
+          <td>${esc(u.display_name)}</td>
+          <td>${esc(u.email || '—')}</td>
+          <td>
+            <select data-user-role="${u.id}" ${state.me?.role === 'admin' ? '' : 'disabled'}>
+              ${['admin', 'editor', 'author', 'subscriber'].map((r) =>
+                `<option value="${r}"${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}
+            </select>
+          </td>
+          <td>${u.posts}</td>
+          <td>${u.can_sign_in ? 'Yes' : '<span class="muted">No password set</span>'}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+    <p class="muted">Passwords are set from the command line with
+      <code>node scripts/set-password.mjs &lt;username&gt;</code> — WordPress password hashes were not migrated.</p>`;
+
+  for (const select of document.querySelectorAll('[data-user-role]')) {
+    select.addEventListener('change', async () => {
+      try {
+        await api(`/users/${select.dataset.userRole}`, { method: 'PUT', body: JSON.stringify({ role: select.value }) });
+        toast('Role updated.');
+      } catch (err) { toast(err.message, 'error'); router(); }
+    });
+  }
+}
+
+// ---------------------------------------------------------------- boot
+function updatePendingBadge(n) {
+  const el = $('#pending-count');
+  el.hidden = !n;
+  el.textContent = n;
+}
+
+async function refreshSummary() {
+  try {
+    const s = await api('/summary');
+    state.summary = s;
+    updatePendingBadge(s.pendingComments);
+  } catch { /* not signed in */ }
+}
+
+async function boot() {
+  $('#me-name').textContent = state.me?.display_name || '';
+  const deploy = await api('/deploy').catch(() => null);
+  $('#deploy-state').textContent = deploy && !deploy.configured ? '· deploy hook not configured' : '';
+  await refreshSummary();
+  if (!location.hash) location.hash = '#/dashboard';
+  else router();
+}
+
+(async function start() {
+  try {
+    const { user } = await api('/me');
+    state.me = user;
+    showApp();
+    await boot();
+  } catch {
+    showLogin();
+  }
+})();

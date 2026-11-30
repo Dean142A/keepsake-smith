@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Dashboard — Saharan Styles</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+
+<div id="login" class="login-page" hidden>
+  <div class="login-box">
+    <h1>Saharan Styles</h1>
+    <form class="postbox" id="login-form">
+      <label for="login-user">Username or Email Address</label>
+      <input id="login-user" name="login" type="text" autocomplete="username" required autofocus>
+      <label for="login-pass">Password</label>
+      <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+      <button class="button button-primary" type="submit">Log In</button>
+      <p id="login-error" class="notice notice-error" hidden></p>
+    </form>
+  </div>
+</div>
+
+<nav id="adminmenu" hidden>
+  <div class="admin-brand"><span aria-hidden="true">◧</span> <strong>Saharan Styles</strong></div>
+  <ul>
+    <li data-route="dashboard"><a href="#/dashboard"><span class="menu-icon" aria-hidden="true">⌂</span> Dashboard</a></li>
+    <li data-route="posts"><a href="#/posts"><span class="menu-icon" aria-hidden="true">✎</span> Posts</a></li>
+    <li data-route="media"><a href="#/media"><span class="menu-icon" aria-hidden="true">▣</span> Media</a></li>
+    <li data-route="pages"><a href="#/pages"><span class="menu-icon" aria-hidden="true">▤</span> Pages</a></li>
+    <li data-route="comments"><a href="#/comments"><span class="menu-icon" aria-hidden="true">💬</span> Comments <span class="awaiting" id="pending-count" hidden>0</span></a></li>
+    <li data-route="terms"><a href="#/terms"><span class="menu-icon" aria-hidden="true">🏷</span> Categories</a></li>
+    <li data-route="users"><a href="#/users"><span class="menu-icon" aria-hidden="true">👤</span> Users</a></li>
+  </ul>
+  <div class="menu-foot">
+    <ul>
+      <li><a href="/" target="_blank" rel="noopener"><span class="menu-icon" aria-hidden="true">↗</span> Visit Site</a></li>
+    </ul>
+  </div>
+</nav>
+
+<div id="wpbody" hidden>
+  <div id="wpadminbar">
+    <span><a href="/" target="_blank" rel="noopener">Saharan Styles</a> <span class="muted" id="deploy-state"></span></span>
+    <span>Howdy, <strong id="me-name"></strong> &nbsp;<button class="button-link" id="logout">Log Out</button></span>
+  </div>
+  <main class="wrap" id="screen" aria-live="polite"></main>
+</div>
+
+<div id="toast" aria-live="polite"></div>
+
+<script src="/admin/admin.js" type="module"></script>
+</body>
+</html>

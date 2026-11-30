@@ -1,0 +1,49 @@
+name = "saharanstyles"
+main = "src/worker/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# The built static site. Workers Static Assets serves these directly and only
+# falls through to the Worker for the dynamic routes below.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+# Static pages are served without invoking the Worker at all, which keeps the
+# Free plan's request budget for the dynamic routes listed here.
+# "/" is here because WordPress's legacy URLs put the whole signal in the
+# query string (/?p=123, /?s=term) and asset matching ignores query strings,
+# so the Worker would never see them. One invocation per homepage hit is well
+# inside the Free plan's 100k/day.
+run_worker_first = ["/", "/api/*", "/admin/*", "/media/*", "/feed", "/feed/"]
+# "none" lets an asset miss fall through to the Worker, which is how old
+# WordPress URLs get redirected instead of 404ing.
+not_found_handling = "none"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "saharanstyles"
+# filled in by `wrangler d1 create saharanstyles`
+database_id = "REPLACE_AFTER_D1_CREATE"
+migrations_dir = "schema"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "saharanstyles-media"
+
+[vars]
+SITE_URL = "https://www.saharanstyles.com"
+MEDIA_PREFIX = "/media"
+
+# Secrets (set with `wrangler secret put <NAME>`, never committed):
+#   SESSION_SECRET        - signs admin session cookies
+#   TURNSTILE_SECRET_KEY  - comment spam protection
+#   DEPLOY_HOOK_URL       - Workers Builds hook, fired on Publish
+#   RESEND_API_KEY        - transactional mail for the contact form
+
+# Production routes. The zone is already on Cloudflare; apex redirects to www.
+[env.production]
+name = "saharanstyles"
+routes = [
+  { pattern = "www.saharanstyles.com", custom_domain = true },
+  { pattern = "saharanstyles.com", custom_domain = true },
+]

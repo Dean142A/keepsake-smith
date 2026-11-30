@@ -1,0 +1,307 @@
+/* saharanstyles — one stylesheet, replacing 42 from Elementor.
+   Tokens taken from the Elementor kit (post-1128) and the Customizer's
+   Additional CSS, which is where the cream background was defined. */
+
+:root {
+  --cream:      #FDF7EE;   /* body, from Customizer Additional CSS */
+  --ink:        #000000;   /* kit "primary"   */
+  --ink-soft:   #424242;   /* kit "secondary" */
+  --muted:      #7A7A7A;   /* kit "text"      */
+  --accent:     #363636;   /* kit "accent"    */
+  --body:       #333333;
+  --prose:      #575757;   /* article body colour in the source theme */
+  --measure:    760px;     /* see .article */
+  --link:       #3A49FF;
+  --dark:       #151515;
+  --dark-2:     #262626;
+  --dark-3:     #292929;
+  --rule:       rgba(0,0,0,.14);
+  --rule-dark:  rgba(255,255,255,.18);
+
+  --font: Helvetica, "Helvetica Neue", Arial, system-ui, sans-serif;
+  --container: 1140px;
+  --gutter: 20px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--body);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+/* The source site styled the scrollbar in Additional CSS; kept verbatim. */
+body::-webkit-scrollbar { width: 5px; }
+body::-webkit-scrollbar-thumb { background-color: #000; border-radius: 0; }
+body::-webkit-scrollbar-track { background-color: #fff; }
+
+img, svg, video { max-width: 100%; height: auto; display: block; }
+a { color: inherit; text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4, h5, h6 { font-weight: 300; letter-spacing: -.01em; margin: 0 0 .5em; }
+
+.container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+/* ------------------------------------------------------------ now reading */
+.ticker {
+  background: var(--accent); color: #fff;
+  font-size: 12px; line-height: 1.2;
+  padding: 14px 0 13px;
+  overflow: hidden;
+}
+.ticker .container { display: flex; align-items: center; gap: 18px; }
+.ticker-label { text-transform: uppercase; letter-spacing: .08em; opacity: .75; flex: none; }
+.ticker-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ticker-item strong { font-weight: 500; }
+.ticker-item span { opacity: .65; }
+
+/* ------------------------------------------------------------ masthead */
+.masthead { border-bottom: 1px solid var(--rule); }
+.masthead .container { display: flex; align-items: center; gap: 24px; min-height: 76px; }
+.masthead-logo { flex: none; }
+.masthead-logo img { width: 150px; height: auto; }
+.nav { display: flex; align-items: center; gap: 26px; margin-inline: auto 0; }
+.nav a { font-size: 13.6px; font-weight: 300; text-transform: uppercase; letter-spacing: .02em; color: var(--ink); }
+.nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 5px; }
+.masthead-actions { display: flex; align-items: center; gap: 12px; flex: none; }
+
+.btn {
+  display: inline-block; border: 1px solid var(--ink); background: #fff; color: var(--ink);
+  font: inherit; font-size: .85rem; font-weight: 300; padding: 15px 35px; border-radius: 0;
+  cursor: pointer; text-align: center;
+}
+.btn:hover { background: var(--ink); color: #fff; text-decoration: none; }
+.btn--solid { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 500; }
+.btn--solid:hover { background: #000; border-color: #000; }
+.btn--sm { padding: 10px 22px; }
+
+.icon-btn {
+  width: 44px; height: 44px; border: 1px solid var(--rule); background: transparent;
+  display: grid; place-items: center; cursor: pointer;
+}
+.nav-toggle { display: none; }
+
+/* ------------------------------------------------------------ hero */
+.hero { position: relative; margin-bottom: 56px; }
+.hero-media { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--dark); }
+.hero-media img { width: 100%; height: 100%; object-fit: cover; }
+.hero-body {
+  position: absolute; inset-inline: 0; bottom: 0; color: #fff;
+  padding: 40px var(--gutter);
+  background: linear-gradient(to top, rgba(0,0,0,.75), rgba(0,0,0,0));
+}
+.hero-inner { width: 100%; max-width: var(--container); margin-inline: auto; }
+.hero h1 { font-size: clamp(24px, 3.2vw, 40px); line-height: 1.15; max-width: 22ch; margin-bottom: 10px; }
+.hero p { font-size: 14px; opacity: .85; max-width: 60ch; margin: 0 0 22px; }
+.hero .btn { background: transparent; color: #fff; border-color: rgba(255,255,255,.7); }
+.hero .btn:hover { background: #fff; color: var(--ink); }
+
+/* ------------------------------------------------------------ section heads */
+.section-head { text-align: center; margin: 56px 0 28px; }
+.section-head h2 {
+  font-size: 12px; font-weight: 400; letter-spacing: .18em; text-transform: uppercase;
+  color: var(--ink-soft); margin: 0;
+}
+.section-foot { display: flex; justify-content: center; margin: 32px 0 64px; }
+
+/* ------------------------------------------------------------ story cards */
+.grid { display: grid; gap: 28px 24px; grid-template-columns: repeat(3, 1fr); }
+.grid--2 { grid-template-columns: repeat(2, 1fr); }
+
+.card { display: flex; flex-direction: column; }
+.card-media { aspect-ratio: 4 / 3; overflow: hidden; background: #e6ddd2; margin-bottom: 14px; }
+.card-media img { width: 100%; height: 100%; object-fit: cover; transition: transform .4s ease; }
+.card:hover .card-media img { transform: scale(1.03); }
+.card-index { font-size: 30px; font-weight: 300; color: rgba(0,0,0,.22); line-height: 1; margin-bottom: 8px; }
+.kicker { font-size: 11px; color: var(--muted); margin-bottom: 8px; letter-spacing: .04em; }
+.kicker a:hover { color: var(--ink); }
+.kicker .sep { opacity: .45; margin: 0 6px; }
+.card h3 { font-size: 17px; line-height: 1.3; font-weight: 400; margin: 0 0 8px; color: var(--ink); }
+.card p { font-size: 13px; color: var(--muted); margin: 0; line-height: 1.55; }
+.card-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule);
+  font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft);
+}
+
+/* dark band, as used on the homepage feature rows */
+.band--dark { background: var(--dark); color: #fff; padding: 48px 0; }
+.band--dark .card h3 { color: #fff; }
+.band--dark .card p,
+.band--dark .kicker { color: rgba(255,255,255,.62); }
+.band--dark .card-foot { border-top-color: var(--rule-dark); color: rgba(255,255,255,.75); }
+.band--dark .card-index { color: rgba(255,255,255,.3); }
+
+/* ------------------------------------------------------------ article */
+/* The Elementor original sets a 1015px column pushed right by an empty 425px
+   gutter, giving ~140-character lines at 13.6px. Type tokens and colours below
+   are the originals; the measure is constrained so the text is readable.
+   Set --measure to 1015px to reproduce the source layout exactly. */
+.article { max-width: var(--measure); margin: 0 auto; padding: 48px var(--gutter) 72px; }
+.article-head { margin-bottom: 28px; }
+.article-head h1 { font-size: clamp(28px, 4vw, 40px); font-weight: 300; line-height: 1.2; color: var(--ink); }
+.back-home { display: inline-block; font-size: 12px; color: var(--ink-soft); margin-bottom: 18px; }
+.back-home:hover { color: var(--ink); }
+.article-meta {
+  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft);
+  border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 12px 0;
+}
+.article-hero { margin: 0 0 32px; }
+.article-body { font-size: .95rem; line-height: 1.65; color: var(--prose); }
+.article-body p { margin: 0 0 1.3em; }
+.article-body h2 { font-size: 1.5rem; font-weight: 300; margin: 1.8em 0 .5em; color: var(--ink); }
+.article-body h3 { font-size: 1.2rem; font-weight: 300; margin: 1.6em 0 .5em; color: var(--ink); }
+.article-body a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+.article-body figure { margin: 2em 0; }
+.article-body figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.article-body blockquote {
+  margin: 2em 0; padding-left: 20px; border-left: 2px solid var(--ink);
+  font-size: 19px; font-weight: 300;
+}
+.article-body ul, .article-body ol { padding-left: 1.2em; margin: 0 0 1.3em; }
+.article-body li { margin-bottom: .5em; }
+.article-body iframe, .article-body blockquote.tiktok-embed { max-width: 100%; }
+
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 40px 0 0; }
+.tags a {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
+  border: 1px solid var(--rule); padding: 6px 12px; color: var(--ink-soft);
+}
+.tags a:hover { border-color: var(--ink); color: var(--ink); text-decoration: none; }
+
+/* ------------------------------------------------------------ comments */
+.comments { max-width: 760px; margin: 0 auto; padding: 0 var(--gutter) 72px; }
+.comments h2 { font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-soft); }
+.comment { border-top: 1px solid var(--rule); padding: 18px 0; }
+.comment-author { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.comment-date { font-size: 11px; color: var(--muted); }
+.comment-body { font-size: 15px; margin-top: 8px; }
+.comment-form { display: grid; gap: 12px; margin-top: 24px; }
+.comment-form input, .comment-form textarea {
+  font: inherit; font-size: .9rem; font-weight: 300; color: var(--body);
+  background: transparent; border: 1px solid var(--rule); padding: 12px 14px; border-radius: 0;
+}
+.comment-form textarea { min-height: 140px; resize: vertical; }
+.comment-note { font-size: 12px; color: var(--muted); }
+
+/* ------------------------------------------------------------ pagination */
+.pagination { display: flex; justify-content: center; gap: 8px; margin: 48px 0 72px; flex-wrap: wrap; }
+.pagination a, .pagination span {
+  min-width: 40px; padding: 10px 12px; text-align: center;
+  border: 1px solid var(--rule); font-size: 13px;
+}
+.pagination .is-current { background: var(--ink); color: #fff; border-color: var(--ink); }
+.pagination a:hover { border-color: var(--ink); text-decoration: none; }
+
+/* ------------------------------------------------------------ archive head */
+.archive-head { text-align: center; padding: 56px var(--gutter) 0; }
+.archive-head h1 { font-size: clamp(24px, 3vw, 34px); color: var(--ink); margin-bottom: 8px; }
+.archive-head p { color: var(--muted); font-size: 14px; margin: 0; }
+
+/* ------------------------------------------------------------ search */
+.search-form { display: flex; gap: 0; max-width: 560px; margin: 24px auto 0; }
+.search-form input {
+  flex: 1; font: inherit; font-size: .95rem; padding: 14px 16px;
+  border: 1px solid var(--ink); border-right: 0; background: transparent; border-radius: 0;
+}
+.search-results { max-width: 760px; margin: 0 auto; padding: 32px var(--gutter) 72px; }
+.search-result { border-top: 1px solid var(--rule); padding: 20px 0; }
+.search-result h3 { font-size: 18px; margin: 0 0 6px; color: var(--ink); }
+.search-result p { margin: 0; font-size: 14px; color: var(--muted); }
+.search-result mark { background: #FFE9A8; color: inherit; }
+
+/* ------------------------------------------------------------ footer */
+/* The Elementor footer is transparent over the cream body with #333 text,
+   #7A7A7A copyright and the kit's blue link colour — not a dark band. */
+.site-footer {
+  background: transparent; color: var(--body);
+  margin-top: 72px; padding: 56px 0 32px; border-top: 1px solid var(--rule);
+}
+.footer-cols { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 32px; }
+.site-footer h4 {
+  font-size: 11px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--ink); margin: 0 0 14px; font-weight: 400;
+}
+.site-footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.site-footer a { font-size: 13px; font-weight: 300; color: var(--link); }
+.site-footer a:hover { text-decoration: underline; }
+.footer-brand img { width: 150px; margin-bottom: 14px; }
+.footer-brand p { font-size: 13px; line-height: 1.6; max-width: 34ch; margin: 0; color: var(--body); }
+.footer-bottom {
+  margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--rule);
+  font-size: 12px; color: var(--muted);
+  display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+
+/* ------------------------------------------------------------ responsive */
+@media (max-width: 1024px) { :root { --container: 1024px; } }
+
+@media (max-width: 900px) {
+  .grid { grid-template-columns: repeat(2, 1fr); }
+  .footer-cols { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 767px) {
+  :root { --container: 767px; --gutter: 16px; }
+  .nav {
+    display: none; position: absolute; inset-inline: 0; top: 100%;
+    flex-direction: column; align-items: flex-start; gap: 0;
+    background: var(--cream); border-bottom: 1px solid var(--rule); padding: 8px 16px 16px; z-index: 20;
+  }
+  .masthead { position: relative; }
+  .masthead.is-open .nav { display: flex; }
+  .nav a { padding: 12px 0; width: 100%; border-bottom: 1px solid var(--rule); }
+  .nav-toggle { display: grid; }
+  .grid { grid-template-columns: 1fr; }
+  .footer-cols { grid-template-columns: 1fr; }
+  /* Featured images are mostly portrait, and an overlay caption does not fit
+     a 16:9 crop at 375px — the body is 285px tall in a 211px hero and spills
+     into the masthead. Below 767px the image keeps its own ratio and the
+     caption sits under it. */
+  .hero-media { aspect-ratio: 4 / 5; }
+  .hero-body {
+    position: static; background: var(--dark); color: #fff;
+    padding: 24px var(--gutter) 28px;
+  }
+  .hero h1 { font-size: 24px; max-width: none; }
+  /* logo + toggle + Subscribe + search overflow a 375px line at the desktop
+     gap, so tighten the row rather than wrap it. */
+  .masthead .container { gap: 10px; }
+  .masthead-logo img { width: 118px; }
+  .masthead-actions { gap: 8px; }
+  .masthead-actions .btn { padding: 10px 14px; font-size: 12px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .article-body { font-size: .95rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}
+
+/* ------------------------------------------------------------ contributors */
+.contributors { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 64px; }
+.contributor {
+  border: 1px solid var(--rule); padding: 22px 18px; display: grid; gap: 6px;
+  align-content: center; justify-items: center; text-align: center;
+}
+.contributor:hover { border-color: var(--ink); text-decoration: none; }
+.contributor-name { font-size: 14px; color: var(--ink); }
+.contributor-count { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+@media (max-width: 900px) { .contributors { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 767px) { .contributors { grid-template-columns: 1fr; } }
+
+/* cream equivalent of band--dark, for the third homepage section */
+.band { padding: 48px 0; }

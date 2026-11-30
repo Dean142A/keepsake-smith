@@ -1,0 +1,302 @@
+# saharanstyles — semi-static Cloudflare rebuild
+
+Migration of the LocalWP site `saharan` (WordPress 7.0.4, hello-elementor +
+Elementor Pro + Jet suite) to Workers + Static Assets + D1 + R2, on the Free plan.
+
+Canonical host: **https://www.saharanstyles.com** (zone already on Cloudflare;
+apex redirects to www). At the time of migration both apex and www returned
+HTTP 526 — the DNS was proxied at a dead origin, so nothing was being served.
+
+## Layout
+
+```
+schema/      D1 migrations (0001 tables, 0002 FTS5 search index)
+seeds/       generated INSERTs — regenerate, don't hand-edit
+scripts/     one-off migration tooling + R2 upload
+src/         Worker and site source
+```
+
+## Content pipeline
+
+The source database is read from a *copy*, never from the live LocalWP install:
+
+```
+LocalWP app/sql/local.sql
+  -> throwaway MySQL        (scripts/*, see "Reading the source" below)
+  -> JSON export            scripts/export-mysql.sh
+  -> D1 seed SQL            scripts/convert.mjs
+  -> verified locally       scripts/seed-local.sh
+```
+
+### Reading the source
+
+The dump is loaded into a scratch MySQL so the client's Local install is left
+alone (starting it would run WP upgrade routines and regenerate Elementor CSS):
+
+```bash
+MYSQLD="$HOME/Library/Application Support/Local/lightning-services/mysql-8.0.35+4/bin/darwin-arm64/bin/mysqld"
+"$MYSQLD" --no-defaults --initialize-insecure --datadir=/tmp/wpmig/data
+"$MYSQLD" --no-defaults --datadir=/tmp/wpmig/data --socket=/tmp/wpmig/s.sock --skip-networking &
+mysql --socket=/tmp/wpmig/s.sock -uroot -e "CREATE DATABASE saharan CHARACTER SET utf8mb4"
+mysql --socket=/tmp/wpmig/s.sock -uroot saharan < ~/Local\ Sites/saharan/app/sql/local.sql
+```
+
+Keep the socket path under ~100 characters or mysqld refuses to start.
+
+### Export, convert, verify
+
+```bash
+scripts/export-mysql.sh /tmp/wpmig/s.sock saharan /tmp/wpmig/export
+node scripts/fetch-remote-media.mjs /tmp/wpmig/export /tmp/wpmig/remote-media
+node scripts/convert.mjs /tmp/wpmig/export \
+    ~/Local\ Sites/saharan/app/public/wp-content/uploads \
+    /tmp/wpmig/remote-media seeds
+scripts/seed-local.sh                     # schema + seeds into SQLite, with checks
+node scripts/verify-media.mjs seeds \
+    ~/Local\ Sites/saharan/app/public/wp-content/uploads /tmp/wpmig/remote-media
+```
+
+`seed-local.sh` asserts no foreign-key violations, no orphaned terms or
+comments, and no surviving `saharan.local` or `googleusercontent` URLs, then
+runs an FTS5 query. `verify-media.mjs` checks every `/media/` reference in the
+shipped HTML against the R2 upload manifest.
+
+Current state: **58 posts/pages, 180 terms, 409 media rows, 0 comments**,
+1115 R2 objects, 273 of 287 media references resolvable.
+
+### Media that cannot be migrated
+
+14 images are referenced by post bodies but the files are absent from the
+WordPress copy — they are already broken on the source site:
+
+```
+2024/11/march-💤_this-month-was-so-busyyyyy-I-wish-I-could-post-at-least-30-pics.jpeg
+2025/08/image-1.png
+2025/09/Revelers-playing-the-pool-table-game-at-the-New-Afrika-Shrine-in-Ikeja-area-of-Lagos.-c-Andrew-Esiebo-1024x683.jpg
+2025/11/image-1.png            2025/11/image-4-768x1024.jpeg
+2025/11/image-7-682x1024.jpeg  2026/01/G9l1El1XgAIszvm-819x1024.jpeg
+2026/01/image-8-816x1024.jpeg  2026/01/image-9-819x1024.jpeg
+2026/01/image-11.jpeg          2026/02/image-3-1024x1024.jpeg
+2026/02/image-13-1024x682.jpeg 2026/03/image-2.jpeg
+2026/03/image-3-576x1024.jpeg
+```
+
+The HTML still points at `/media/<path>`, so re-uploading any of them to the
+same key in R2 makes it resolve with no content change.
+
+## Things the source data forced us to handle
+
+- **Windows-1252 bytes in utf8mb4 columns.** ~2270 occurrences across the 51
+  posts — mostly apostrophes (`0x92`), curly quotes (`0x93`/`0x94`) and em
+  dashes (`0x97`), plus accented latin-1 letters. `repairEncoding()` in
+  `scripts/lib/wp.mjs` decodes valid UTF-8 greedily and falls back to cp1252
+  for stray high bytes. Without it the export is not even valid JSON.
+- **183 images hotlinked from Google Docs** across 32 of the 51 posts, never
+  uploaded to the media library. `fetch-remote-media.mjs` pulls them down,
+  de-duplicates by SHA-256 and files them under `rescued/` in R2. Those Google
+  CDN links expire without warning, so this was time-sensitive.
+- **829 of 835 comments are `shorturl.fm` link spam** held for moderation. The
+  converter keeps the 6 real ones and reports the rest as left behind.
+- **Rank Math was inactive**, so there are no per-post SEO titles to inherit
+  (2 descriptions exist, nothing else). Titles are generated from the templates
+  in the `settings` table instead.
+- **The MySQL client negotiates latin1 by default**, which silently turned
+  every character outside it into a literal `?` — Yoruba diacritics such as
+  `KÍLẸ̀ŃTÀR` among them. The export forces `--default-character-set=utf8mb4`.
+  This is separate from, and in addition to, the cp1252 repair above.
+- **23 SVGs** in the library. R2 will not infer their type, so the upload script
+  sets `image/svg+xml` explicitly.
+- **No genuine comments exist.** Of 835 rows: 818 are unapproved spam (Binance
+  referral and shorturl.fm link drops) and 17 are pingbacks/trackbacks — the 6
+  "approved" ones are the site linking to itself. Verified: zero comments that
+  are not a pingback and contain no URL. Nothing is imported; every row is kept
+  in `seeds/_rejected-comments.json` for review. The source database is intact.
+- **Stale Rank Math primary categories** on 4 posts pointed at deleted terms;
+  the converter clears them and says which.
+- **Pre-existing character loss.** Some Yoruba diacritics were already destroyed
+  upstream and are stored as literal `?` (e.g. `KÍL???TÀR`). Encoding repair
+  cannot recover these — they need re-typing by an editor.
+
+## Building the site
+
+Zero dependencies: the generator is plain Node using `node:sqlite`, so a full
+build of 232 files takes well under a second and Workers Builds minutes stay
+cheap. There is no framework to install.
+
+```bash
+npm run build                      # full build into dist/
+node src/build/build.mjs --out dist --only /some-post/ --only /category/culture/
+```
+
+`--only` writes just the listed paths — that is the hook the incremental
+rebuild (step 5) uses to regenerate a post, its archives and the homepage
+instead of the whole site.
+
+Output: 227 HTML pages (51 posts, 5 pages, 10 category archives, 131 tag
+archives, 11 author archives, all paginated 10 per page), plus `/feed/index.xml`
+(25 items), `/sitemap.xml` (210 URLs), `robots.txt` and a 404 page.
+
+### Matching the old design
+
+The design only ever existed as Elementor/Jet JSON, so it was reproduced by
+rendering the WordPress site from an APFS clone of the install against a throw
+away MySQL, then reading computed styles rather than guessing:
+
+| | |
+|---|---|
+| body | `#FDF7EE` — set in the Customizer's Additional CSS, not the kit |
+| text / prose | `#333333` / `#575757` |
+| kit palette | `#000000`, `#424242`, `#7A7A7A`, `#363636` |
+| links | `#3A49FF` |
+| dark bands | `#151515` |
+| type | Helvetica, weights 300/400/500/600, no webfonts |
+| container | 1140 / 1024 / 767 |
+| buttons | 1px solid, square corners, 15px 35px, inverts on hover |
+
+42 Elementor stylesheets become one 280-line sheet; the homepage went from
+171 KB to 30 KB.
+
+Two behaviours worth knowing:
+
+- **The hero is pinned by category.** The editor puts a post in the one-member
+  `TOP` category and it becomes the homepage hero. The build honours that and
+  falls back to the newest post.
+- **"This Issue's Contributors"** showed the placeholder name "Damon Brown"
+  four times in the original. It is populated with real authors instead.
+
+### Where the rebuild deliberately differs
+
+- **Article measure.** The Elementor layout puts a 1015px column of 13.6px text
+  beside an empty 425px gutter — about 140 characters per line. The type tokens
+  and colours are kept, but the column is centred at 760px. Set `--measure` to
+  `1015px` in `src/site/styles.css` to reproduce the original exactly.
+- **Headings.** Imported bodies contain their own `<h1>`s; those are demoted to
+  `<h2>` so each page has exactly one `<h1>`.
+- **Reading time** is computed. The source template printed a hardcoded
+  "16 mins" on every single post.
+- **Mobile hero.** The overlay caption did not fit a 16:9 crop at 375px (a
+  285px body inside a 211px hero, spilling into the masthead). Below 767px the
+  image keeps a 4:5 ratio and the caption sits beneath it.
+
+## The Worker
+
+`src/worker/` — plain JavaScript, no build step beyond wrangler's own bundling.
+
+| Route | What it does |
+|---|---|
+| `/media/*` | streams R2, edge-cached so repeat hits cost no class-B op |
+| `/api/search` | D1 FTS5, bm25-ranked, with `snippet()` highlighting |
+| `/api/comments` | GET approved, POST new ones as **pending** |
+| `/api/subscribe` | newsletter signups, held in `settings` |
+| `/api/admin/*` | the dashboard's API, session-gated |
+| `/admin/*` | the dashboard shell |
+| `/feed`, `/feed/` | serves the generated `/feed/index.xml` |
+| anything else | static asset, else a redirect lookup, else the 404 page |
+
+Static pages never invoke the Worker. The exception is `/`, which is in
+`run_worker_first` because WordPress's legacy URLs carry their meaning in the
+query string (`/?p=123`, `/?s=term`) and asset matching ignores query strings.
+
+### Auth
+
+PBKDF2-SHA256 (210k iterations, WebCrypto). WordPress phpass hashes are not
+migrated, so each account that needs access gets a password set:
+
+```bash
+node scripts/set-password.mjs deanogude --remote
+```
+
+The password is read from the terminal without echoing, so it stays out of
+your shell history. Session cookies are HttpOnly/Secure/SameSite=Lax and only
+the SHA-256 of the token is stored, so a dump of `sessions` cannot be replayed.
+
+**Roles came across exactly as WordPress had them**, which is worth knowing:
+only `deanogude` is an administrator. Every other account — including
+Chinazam Ikechi-Uko, who wrote 37 of the 51 posts — is a `subscriber` in the
+source database, and subscribers cannot sign in to this admin. Promote whoever
+should be writing:
+
+```bash
+npx wrangler d1 execute saharanstyles --remote \
+  --command "UPDATE users SET role='editor' WHERE login='Chinazam Ikechi-Uko';"
+```
+
+### Comments
+
+Nothing is ever published without a human approving it. A submission must pass
+Turnstile, a honeypot field, and a 3-per-10-minutes-per-IP limit, and lands as
+`pending`. Comments render client-side, so approving one shows up immediately
+with no rebuild.
+
+### The admin
+
+`/admin/` is a dependency-free SPA that follows wp-admin: the same dark menu,
+the same blue, list tables with row actions, the Classic Editor layout with a
+Publish box, featured image, and category/tag checklists. Screens: Dashboard,
+Posts, Media, Pages, Comments, Categories &amp; Tags, Users.
+
+Uploads go straight to R2. SVG is deliberately rejected on upload — the
+migrated library holds 23 from Elementor, but accepting new ones means
+accepting active content; existing SVGs are served with a sandboxing CSP.
+
+## Incremental rebuilds
+
+Publishing does not regenerate the site. The Worker records the affected paths
+in `rebuild_queue` and fires the deploy hook; `scripts/ci-build.sh` drains the
+queue and passes them to the generator as `--only`.
+
+Measured: editing one post queues **14 paths** (the post, its category and
+author archives, their page 2s, the homepage, `/all/`, the feed and sitemap)
+and the build rewrites **3-14 files instead of 228**.
+
+Set this as the Workers Builds build command:
+
+```bash
+bash scripts/ci-build.sh
+```
+
+`FULL_BUILD=1` forces a complete rebuild.
+
+## Cloudflare setup
+
+Run `npx wrangler login` first. Nothing here needs an API token pasted anywhere.
+
+```bash
+npx wrangler d1 create saharanstyles          # paste the id into wrangler.toml
+npx wrangler r2 bucket create saharanstyles-media
+
+# schema, then seeds
+npx wrangler d1 migrations apply saharanstyles --remote
+for f in seeds/*.sql; do npx wrangler d1 execute saharanstyles --remote --file "$f"; done
+
+# media (dry run first)
+scripts/upload-media.sh saharanstyles-media \
+  ~/Local\ Sites/saharan/app/public/wp-content/uploads \
+  /tmp/wpmig/remote-media seeds/media-manifest.json --dry-run
+```
+
+Secrets, set with `wrangler secret put`:
+
+| Name | Used for |
+|---|---|
+| `SESSION_SECRET` | signs admin session cookies |
+| `TURNSTILE_SECRET_KEY` | comment spam protection |
+| `DEPLOY_HOOK_URL` | Workers Builds hook, fired by Publish |
+| `RESEND_API_KEY` | contact form mail (Workers cannot send mail directly) |
+
+Turnstile fails closed in production when `TURNSTILE_SECRET_KEY` is absent, and
+opens on localhost so `wrangler dev` stays usable without a real key.
+
+## Local development
+
+```bash
+npx wrangler d1 execute saharanstyles --local --file schema/0001_init.sql
+npx wrangler d1 execute saharanstyles --local --file schema/0002_fts.sql
+for f in seeds/00*.sql; do npx wrangler d1 execute saharanstyles --local --file "$f"; done
+npm run build
+npx wrangler dev --local --port 8099
+```
+
+Local D1 and R2 live in `.wrangler/state` and need no login. R2 starts empty,
+so media 404s until you push a few objects with
+`wrangler r2 object put ... --local`.

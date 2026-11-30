@@ -1,0 +1,104 @@
+// Session auth for /admin. PBKDF2-SHA256 via WebCrypto — no dependencies and
+// nothing that needs Node APIs.
+//
+// WordPress phpass hashes are deliberately NOT migrated; passwords are set
+// fresh with scripts/set-password.mjs.
+
+const ITERATIONS = 210000; // OWASP 2024 guidance for PBKDF2-SHA256
+const KEY_LEN = 32;
+const SESSION_DAYS = 14;
+
+const enc = new TextEncoder();
+const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const fromHex = (hex) => new Uint8Array(hex.match(/../g).map((h) => parseInt(h, 16)));
+
+async function derive(password, salt, iterations) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    key,
+    KEY_LEN * 8,
+  );
+}
+
+export async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const bits = await derive(password, salt, ITERATIONS);
+  return ['pbkdf2', ITERATIONS, toHex(salt), toHex(bits)].join('$');
+}
+
+export async function verifyPassword(password, stored) {
+  if (!stored || !stored.startsWith('pbkdf2$')) return false;
+  const [, iter, salt, want] = stored.split('$');
+  const bits = await derive(password, fromHex(salt), Number(iter));
+  return timingSafeEqual(toHex(bits), want);
+}
+
+/** Constant-time compare, so a wrong guess leaks nothing through timing. */
+export function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+const sha256Hex = async (s) => toHex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+
+export async function createSession(env, user, request) {
+  // The cookie carries the raw token; only its hash is stored, so a dump of
+  // the sessions table cannot be replayed as a login.
+  const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const id = await sha256Hex(token);
+  const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+  await env.DB.prepare(
+    'INSERT INTO sessions (id, user_id, expires_at, created_at, user_agent) VALUES (?, ?, ?, ?, ?)',
+  )
+    .bind(id, user.id, expires, new Date().toISOString(), (request.headers.get('user-agent') || '').slice(0, 200))
+    .run();
+  return { token, expires };
+}
+
+export const sessionCookie = (token, expires) =>
+  `sid=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=${new Date(expires).toUTCString()}`;
+
+export const clearCookie = () => 'sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+
+export function readCookie(request, name) {
+  const header = request.headers.get('cookie') || '';
+  for (const part of header.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return v.join('=');
+  }
+  return null;
+}
+
+/** Resolve the signed-in user, or null. Expired sessions are swept on use. */
+export async function currentUser(env, request) {
+  const token = readCookie(request, 'sid');
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const id = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    `SELECT u.id, u.login, u.slug, u.display_name, u.email, u.role, s.expires_at
+       FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.id = ?`,
+  )
+    .bind(id)
+    .first();
+  if (!row) return null;
+  if (new Date(row.expires_at) < new Date()) {
+    await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(id).run();
+    return null;
+  }
+  return row;
+}
+
+export async function destroySession(env, request) {
+  const token = readCookie(request, 'sid');
+  if (!token) return;
+  await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(await sha256Hex(token)).run();
+}
+
+const RANK = { admin: 3, editor: 2, author: 1, subscriber: 0 };
+const NEEDS = { manageUsers: 3, manageSettings: 3, deploy: 2, publish: 2, moderate: 2, write: 1, upload: 1 };
+
+export const can = (user, action) => !!user && (RANK[user.role] ?? 0) >= (NEEDS[action] ?? 3);

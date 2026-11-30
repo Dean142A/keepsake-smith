@@ -1,0 +1,19 @@
+{
+  "name": "saharanstyles",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "export": "scripts/export-mysql.sh",
+    "convert": "node scripts/convert.mjs",
+    "seed:local": "scripts/seed-local.sh",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy --env production",
+    "build": "node src/build/build.mjs --clean --out dist",
+    "build:incremental": "node src/build/build.mjs --out dist",
+    "verify": "scripts/seed-local.sh && node scripts/verify-media.mjs seeds \"$HOME/Local Sites/saharan/app/public/wp-content/uploads\" /tmp/wpmig/remote-media",
+    "preview": "npm run build && npx http-server dist -p 8099 -c-1"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}
