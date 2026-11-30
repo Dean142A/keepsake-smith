@@ -22,8 +22,7 @@ not_found_handling = "none"
 [[d1_databases]]
 binding = "DB"
 database_name = "saharanstyles"
-# filled in by `wrangler d1 create saharanstyles`
-database_id = "REPLACE_AFTER_D1_CREATE"
+database_id = "29f9ba1f-2b7f-4c3d-a913-4326fdda86e6"
 migrations_dir = "schema"
 
 [[r2_buckets]]

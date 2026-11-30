@@ -33,7 +33,7 @@ put_one() { # put_one <local-file> <r2-key>
   local file="$1" key="$2"
   if [ ! -f "$file" ]; then echo "  MISSING $file" >&2; return 0; fi
   if [ -n "${DRY_RUN:-}" ]; then echo "  would put $key ($(content_type "$key"))"; return 0; fi
-  npx wrangler r2 object put "${BUCKET_NAME}/${key}" \
+  "${WRANGLER:-npx wrangler}" r2 object put "${BUCKET_NAME}/${key}" \
       --file "$file" \
       --content-type "$(content_type "$key")" \
       --cache-control "public, max-age=31536000, immutable" \
