@@ -5,31 +5,33 @@
 #
 # Pulls the content out of D1, regenerates the site, and leaves dist/ for
 # `wrangler deploy` to upload as static assets.
+#
+# Node is the only requirement — the SQL dump is replayed through node:sqlite
+# rather than the sqlite3 CLI, which the build image may not ship.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DB_NAME="${D1_NAME:-saharanstyles}"
-SNAPSHOT="${SNAPSHOT:-.build/d1.sqlite}"
-mkdir -p "$(dirname "$SNAPSHOT")"
+WORK="${WORK:-.build}"
+SNAPSHOT="$WORK/d1.sqlite"
+mkdir -p "$WORK"
 
-echo "==> exporting $DB_NAME from D1"
-# A SQL dump, replayed into a local SQLite file: the generator only ever reads
-# a .sqlite, so the build needs no D1 binding and no network beyond this step.
-npx wrangler d1 export "$DB_NAME" --remote --output ".build/d1.sql"
-rm -f "$SNAPSHOT"
-sqlite3 "$SNAPSHOT" < ".build/d1.sql"
+# Not `wrangler d1 export`: it refuses any database with a virtual table, and
+# posts_fts is FTS5. fetch-content.mjs reads the content tables with SELECTs.
+echo "==> reading $DB_NAME from D1"
+node scripts/fetch-content.mjs "$SNAPSHOT"
 
 # Which paths are stale? The Worker queues them when a post is published.
 # An empty queue, or FULL_BUILD=1, means regenerate everything.
 ONLY_ARGS=()
-if [ "${FULL_BUILD:-0}" != "1" ]; then
+if [ "${FULL_BUILD:-0}" != "1" ] && [ -d dist ]; then
   while IFS= read -r path; do
     [ -n "$path" ] && ONLY_ARGS+=(--only "$path")
-  done < <(sqlite3 "$SNAPSHOT" "SELECT DISTINCT path FROM rebuild_queue WHERE done_at IS NULL;")
+  done < <(node scripts/fetch-content.mjs --queue-only)
 fi
 
-if [ ${#ONLY_ARGS[@]} -gt 0 ] && [ -d dist ]; then
-  echo "==> incremental build: ${#ONLY_ARGS[@]} path(s)"
+if [ ${#ONLY_ARGS[@]} -gt 0 ]; then
+  echo "==> incremental build: $(( ${#ONLY_ARGS[@]} / 2 )) path(s)"
   node src/build/build.mjs --db "$SNAPSHOT" --out dist "${ONLY_ARGS[@]}"
 else
   echo "==> full build"
@@ -37,7 +39,7 @@ else
 fi
 
 # Mark the queue drained. Done after the build so a failed build retries them.
-npx wrangler d1 execute "$DB_NAME" --remote \
+npx wrangler d1 execute "$DB_NAME" --remote -y \
   --command "UPDATE rebuild_queue SET done_at = datetime('now') WHERE done_at IS NULL;" >/dev/null
 
 echo "==> dist/ ready ($(find dist -name '*.html' | wc -l | tr -d ' ') pages)"

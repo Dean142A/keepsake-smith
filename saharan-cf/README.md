@@ -257,6 +257,14 @@ bash scripts/ci-build.sh
 
 `FULL_BUILD=1` forces a complete rebuild.
 
+**`wrangler d1 export` is not usable here.** It refuses any database holding a
+virtual table — `posts_fts` is FTS5 — and fails with *"cannot export databases
+with virtual tables"*. `scripts/fetch-content.mjs` reads each content table
+with a SELECT instead and replays it into a local SQLite. The snapshot has no
+FTS table at all: search runs in the Worker against D1, and the generator
+never queries it. The script needs nothing but Node, so it does not matter
+whether the build image ships the `sqlite3` binary.
+
 ## Cloudflare setup
 
 Run `npx wrangler login` first. Nothing here needs an API token pasted anywhere.
@@ -295,6 +303,14 @@ npx wrangler d1 execute saharanstyles --local --file schema/0002_fts.sql
 for f in seeds/00*.sql; do npx wrangler d1 execute saharanstyles --local --file "$f"; done
 npm run build
 npx wrangler dev --local --port 8099
+```
+
+If an upload run drops a few objects — a handful usually time out — find and
+re-send them without repeating the whole upload:
+
+```bash
+node scripts/verify-r2.mjs seeds/media-manifest.json \
+  "$HOME/Local Sites/saharan/app/public/wp-content/uploads" /tmp/wpmig/remote-media --fix
 ```
 
 Local D1 and R2 live in `.wrangler/state` and need no login. R2 starts empty,
