@@ -242,17 +242,56 @@ export async function handleAdminApi(request, env, ctx, path) {
   if (path === '/deploy' && method === 'POST') {
     if (!can(user, 'deploy')) return bad('Not allowed', 403);
     const result = await triggerDeploy(env);
-    return json(result, { status: result.ok ? 202 : 502 });
+    // api() in the dashboard throws on a non-2xx and reads `error`, so the
+    // reason has to live there or the UI shows a bare "Request failed (502)".
+    return json(result.ok ? result : { ...result, error: result.reason },
+                { status: result.ok ? 202 : 502 });
   }
 
   if (path === '/deploy' && method === 'GET') {
     const { results } = await env.DB.prepare(
       'SELECT path, reason, queued_at, done_at FROM rebuild_queue ORDER BY id DESC LIMIT 50',
     ).all();
-    return json({ queue: results || [], configured: !!env.DEPLOY_HOOK_URL });
+    return json({
+      queue: results || [],
+      configured: !!env.DEPLOY_HOOK_URL,
+      // Shape only, never the value: the id in the path IS the credential.
+      // Enough to tell "pasted the wrong thing" from "paste did not land".
+      hook: describeHook(env.DEPLOY_HOOK_URL),
+    });
   }
 
   return bad('Not found', 404);
+}
+
+/**
+ * Describe the stored hook without disclosing it. A Workers Builds hook is
+ * https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/<id>, and
+ * the id is the credential, so only the shape is reported.
+ */
+function describeHook(value) {
+  if (!value) return { set: false };
+  const raw = String(value);
+  const out = {
+    set: true,
+    length: raw.length,
+    trimmedLength: raw.trim().length,
+    hasWhitespace: /\s/.test(raw),
+    looksTruncated: raw.trim().length < 40,
+  };
+  try {
+    const u = new URL(raw.trim());
+    out.parses = true;
+    out.scheme = u.protocol.replace(':', '');
+    out.host = u.hostname;                       // api.cloudflare.com is not secret
+    out.pathShape = u.pathname.replace(/[0-9a-f]{8,}/gi, '<id>');
+    out.looksLikeWorkersHook = u.hostname === 'api.cloudflare.com'
+      && u.pathname.includes('/workers/builds/deploy_hooks/');
+  } catch {
+    out.parses = false;
+    out.startsWith = raw.trim().slice(0, 8).replace(/[^a-zA-Z:/.-]/g, '?');
+  }
+  return out;
 }
 
 /** A changed byline or portrait restates every page that shows this author. */

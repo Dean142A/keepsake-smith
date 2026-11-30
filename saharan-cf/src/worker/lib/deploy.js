@@ -51,12 +51,33 @@ export async function queueRebuild(env, post, change = {}) {
  * a build and burn the Free plan's build minutes.
  */
 export async function triggerDeploy(env) {
-  if (!env.DEPLOY_HOOK_URL) return { ok: false, reason: 'DEPLOY_HOOK_URL is not set' };
+  const hook = env.DEPLOY_HOOK_URL;
+  if (!hook) return { ok: false, reason: 'DEPLOY_HOOK_URL is not set' };
+
+  // A pasted secret is easy to get wrong, so say which way it is wrong.
+  let target;
   try {
-    const res = await fetch(env.DEPLOY_HOOK_URL, { method: 'POST' });
-    if (!res.ok) return { ok: false, reason: `deploy hook returned ${res.status}` };
+    target = new URL(hook.trim());
+  } catch {
+    return { ok: false, reason: 'DEPLOY_HOOK_URL is not a valid URL. Re-copy it from Settings -> Builds.' };
+  }
+  if (!/^https:$/.test(target.protocol)) {
+    return { ok: false, reason: `DEPLOY_HOOK_URL must be https, got "${target.protocol}"` };
+  }
+  if (target.hostname === new URL(env.SITE_URL || 'https://example.com').hostname) {
+    return { ok: false, reason: 'DEPLOY_HOOK_URL points at this site, not at Cloudflare. Re-copy it from Settings -> Builds.' };
+  }
+
+  try {
+    const res = await fetch(target.toString(), { method: 'POST' });
+    const body = (await res.text().catch(() => '')).slice(0, 300);
+    if (!res.ok) {
+      console.error('deploy hook failed', res.status, body);
+      return { ok: false, reason: `the deploy hook returned ${res.status}. ${body || 'No detail returned.'}` };
+    }
     return { ok: true, startedAt: new Date().toISOString() };
   } catch (err) {
-    return { ok: false, reason: String(err && err.message) };
+    console.error('deploy hook threw', err && err.message);
+    return { ok: false, reason: `could not reach the deploy hook: ${err && err.message}` };
   }
 }

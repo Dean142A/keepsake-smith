@@ -759,7 +759,12 @@ async function refreshSummary() {
 async function boot() {
   $('#me-name').textContent = state.me?.display_name || '';
   const deploy = await api('/deploy').catch(() => null);
-  $('#deploy-state').textContent = deploy && !deploy.configured ? '· deploy hook not configured' : '';
+  const h = deploy?.hook;
+  let note = '';
+  if (deploy && !deploy.configured) note = '· deploy hook not configured';
+  else if (h && h.parses === false) note = `· deploy hook is not a URL (${h.length} chars, starts "${h.startsWith}")`;
+  else if (h && h.looksLikeWorkersHook === false) note = `· deploy hook points at ${h.host}, not api.cloudflare.com`;
+  $('#deploy-state').textContent = note;
   await refreshSummary();
   if (!location.hash) location.hash = '#/dashboard';
   else router();
