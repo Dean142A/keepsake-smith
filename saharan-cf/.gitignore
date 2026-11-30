@@ -3,3 +3,5 @@ dist/
 .wrangler/
 *.sqlite
 *.db
+.build/
+--queue-only
