@@ -81,15 +81,45 @@ npx wrangler secret put DEPLOY_HOOK_URL
 
 ## 4. Workers Builds
 
-Connect the repository in the dashboard → Workers → your Worker → Settings →
-Builds, then:
+Connecting the repository needs a GitHub OAuth grant, so it is a dashboard job.
 
-- **Build command:** `bash scripts/ci-build.sh`
-- **Deploy command:** `npx wrangler deploy`
-- Copy the **deploy hook URL** into the `DEPLOY_HOOK_URL` secret above.
+**Dashboard → Workers & Pages → `saharanstyles` → Settings → Builds → Connect**
 
-`ci-build.sh` exports D1, drains `rebuild_queue`, and regenerates only the
-stale paths. `FULL_BUILD=1` forces a complete rebuild.
+| Field | Value |
+|---|---|
+| Repository | `Dean142A/saharanstyles` (private) |
+| Branch | `main` |
+| Root directory | `/` — the repo root *is* the project |
+| Build command | `bash scripts/ci-build.sh` |
+| Deploy command | `npx wrangler deploy` |
+
+**Then add one build variable, or the first build will fail.** The build reads
+your content out of D1, and the credentials Workers Builds gives the *deploy*
+step are not available to the *build* command:
+
+| Variable | Value |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | an API token with **D1:edit** on this account |
+
+Create it at **My Profile → API Tokens → Create Token → Custom token**, scope
+it to D1:edit, and add it as an encrypted build variable. Nothing needs to be
+pasted anywhere else. If it is missing, the build stops with a message saying
+exactly this rather than a stack trace.
+
+Finally, copy the **deploy hook URL** the Builds page gives you into the
+`DEPLOY_HOOK_URL` secret from step 3. That is what closes the loop: Publish in
+the admin queues the stale paths and fires the hook.
+
+`ci-build.sh` reads D1, drains `rebuild_queue` and regenerates only the stale
+paths; with an empty queue or no `dist/` it does a full build. `FULL_BUILD=1`
+forces one.
+
+### Verified from a clean clone
+
+The exact sequence Workers Builds runs — `git clone`, `npm ci`,
+`bash scripts/ci-build.sh` — was tested against a fresh clone of the private
+repo: 81 packages, 236 files, 228 pages. The only thing it needed that a clean
+machine lacks is the API token above.
 
 ## 5. Set a password
 

@@ -26,11 +26,39 @@ const DB_NAME = process.env.D1_NAME || 'saharanstyles';
 
 /** Run a read-only query against the remote D1 and return the rows. */
 function query(sql) {
-  const raw = execFileSync(
-    'npx',
-    ['wrangler', 'd1', 'execute', DB_NAME, '--remote', '-y', '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] },
-  );
+  let raw;
+  try {
+    raw = execFileSync(
+      'npx',
+      ['wrangler', 'd1', 'execute', DB_NAME, '--remote', '-y', '--json', '--command', sql],
+      { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  } catch (err) {
+    // Without this the failure arrives as a dumped execFileSync object with
+    // the real cause buried in a stdout field, which is a miserable first
+    // build. Say what is wrong and what to do about it.
+    const out = String(err.stdout || '') + String(err.stderr || '');
+    if (/CLOUDFLARE_API_TOKEN/.test(out)) {
+      console.error(`
+This build reads your content out of D1, so it needs credentials.
+
+  Locally:  npx wrangler login
+  In CI:    add CLOUDFLARE_API_TOKEN as a build-time environment variable.
+            The token needs D1:edit on the account that owns "${DB_NAME}".
+
+Workers Builds supplies credentials to the deploy step, but a build command
+that talks to D1 needs its own token.`);
+      process.exit(1);
+    }
+    if (/no such table|not found|does not exist/i.test(out)) {
+      console.error(`\nD1 database "${DB_NAME}" is missing a table this build reads.\n`
+        + 'Apply the migrations first:\n'
+        + `  for f in schema/*.sql; do npx wrangler d1 execute ${DB_NAME} --remote --file "$f"; done\n`);
+      process.exit(1);
+    }
+    console.error(`\nFailed to read D1 ("${DB_NAME}"):\n${out.trim().slice(0, 800)}\n`);
+    process.exit(1);
+  }
   // wrangler prints a banner before the JSON on some versions.
   const start = raw.indexOf('[');
   const parsed = JSON.parse(raw.slice(start));

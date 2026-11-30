@@ -52,6 +52,11 @@ MEDIA_PREFIX = "/media"
 # secret half is a wrangler secret. The build reads this to render the widget.
 TURNSTILE_SITE_KEY = ""
 
+# Workers Builds configuration lives in the dashboard, not here. A [build]
+# section would make wrangler run the build before every `deploy` AND every
+# `dev`, so a local dev server would re-read all of D1 before starting.
+# Build command:  bash scripts/ci-build.sh      (see LAUNCH.md step 4)
+
 # Secrets (set with `wrangler secret put <NAME>`, never committed):
 #   SESSION_SECRET        - signs admin session cookies
 #   TURNSTILE_SECRET_KEY  - comment spam protection
