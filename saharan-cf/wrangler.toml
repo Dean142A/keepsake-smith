@@ -3,6 +3,22 @@ main = "src/worker/index.js"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Zone routes rather than custom domains.
+#
+# Both hostnames already have proxied A/AAAA records pointing at the old
+# WordPress origin, which is dead -- that is the 526. A custom domain refuses
+# to attach while those records exist ("already has externally managed DNS
+# records", code 100117) and would mean deleting them first.
+#
+# A route needs no DNS change at all: Cloudflare matches it at the edge and
+# runs the Worker before the request is ever proxied to the origin, so the
+# dead origin is simply never reached. Reversing it is removing the route,
+# with the DNS left untouched throughout.
+routes = [
+  { pattern = "www.saharanstyles.com/*", zone_name = "saharanstyles.com" },
+  { pattern = "saharanstyles.com/*", zone_name = "saharanstyles.com" },
+]
+
 # The built static site. Workers Static Assets serves these directly and only
 # falls through to the Worker for the dynamic routes below.
 [assets]
@@ -38,11 +54,3 @@ MEDIA_PREFIX = "/media"
 #   TURNSTILE_SECRET_KEY  - comment spam protection
 #   DEPLOY_HOOK_URL       - Workers Builds hook, fired on Publish
 #   RESEND_API_KEY        - transactional mail for the contact form
-
-# Production routes. The zone is already on Cloudflare; apex redirects to www.
-[env.production]
-name = "saharanstyles"
-routes = [
-  { pattern = "www.saharanstyles.com", custom_domain = true },
-  { pattern = "saharanstyles.com", custom_domain = true },
-]
