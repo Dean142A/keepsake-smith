@@ -515,7 +515,8 @@ async function route(request, env, ctx, path) {
     const { results } = await env.DB.prepare(
       `SELECT u.id, u.login, u.slug, u.display_name, u.email, u.role, u.role_title,
               u.avatar_media_id, m.r2_key AS avatar_key,
-              (u.password_hash IS NOT NULL) AS can_sign_in,
+              (u.password_hash IS NOT NULL AND u.role <> 'subscriber') AS can_sign_in,
+              (u.password_hash IS NOT NULL) AS has_password,
               (SELECT count(*) FROM posts p WHERE p.author_id = u.id AND p.type='post') AS posts
          FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
         ORDER BY u.display_name`,
@@ -678,7 +679,19 @@ async function login(request, env) {
   // same time and cannot be told apart.
   const ok = await verifyPassword(password, row?.password_hash || 'pbkdf2$210000$00$00');
   if (!row || !ok) return bad('That username or password is not right.', 401);
-  if (row.role === 'subscriber') return bad('That account cannot sign in here.', 403);
+  // Subscribers have no capabilities at all -- `write` needs rank 1 and they
+  // are rank 0 -- so letting them in would mean an admin with nothing in it.
+  //
+  // Worth knowing why this bites: the WordPress import gave every writer the
+  // subscriber role, so this is the whole masthead, not a few readers. Say
+  // what to change rather than just refusing.
+  if (row.role === 'subscriber') {
+    return bad(
+      `${row.display_name} has the "subscriber" role, which cannot sign in. `
+      + 'An administrator can change it to author or editor on the Users screen.',
+      403,
+    );
+  }
 
   const { token, expires } = await createSession(env, row, request);
   const { password_hash, ...safe } = row;

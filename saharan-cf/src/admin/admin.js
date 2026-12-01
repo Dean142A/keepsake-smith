@@ -1339,6 +1339,11 @@ async function renderUsers() {
       The portrait and byline appear beside every story this person writes, and on the
       homepage contributor row. Saving one queues a rebuild of their pages.
     </p>
+    <p class="muted" style="margin-top:-6px">
+      Only <strong>admin</strong>, <strong>editor</strong> and <strong>author</strong> can sign in.
+      The WordPress import gave every writer the <strong>subscriber</strong> role, so anyone who
+      needs access has to be changed here first.
+    </p>
     ${isAdmin ? `
     <div class="postbox" id="new-user" hidden style="margin-bottom:16px">
       <div class="postbox-header"><h2>Add a contributor</h2></div>
@@ -1436,7 +1441,10 @@ async function renderUsers() {
 
   for (const button of document.querySelectorAll('[data-user-password]')) {
     button.addEventListener('click', async () => {
-      const { userPassword: id, userName: name } = button.dataset;
+      const { userPassword: id, userName: name, userRole: role } = button.dataset;
+      if (role === 'subscriber' && !confirm(
+        `${name} has the "subscriber" role, which cannot sign in whatever password they have.\n\n`
+        + 'Change the role to author or editor first, or this will have no effect.\n\nIssue one anyway?')) return;
       if (!confirm(`Give ${name} a new password?\n\nTheir current one stops working immediately and they are signed out everywhere.`)) return;
       try {
         const res = await api(`/users/${id}/password`, { method: 'POST' });
@@ -1502,7 +1510,7 @@ async function renderUsers() {
         <span class="row-title">${esc(u.display_name)}</span>
         <div class="muted">${esc(u.login)} &middot; ${esc(u.email || 'no email')}</div>
         ${isAdmin ? `<div class="row-actions">
-          <span><button class="button-link" data-user-password="${u.id}" data-user-name="${esc(u.display_name)}">${u.can_sign_in ? 'New password' : 'Give a password'}</button></span>
+          <span><button class="button-link" data-user-password="${u.id}" data-user-name="${esc(u.display_name)}" data-user-role="${esc(u.role)}">${u.can_sign_in ? 'New password' : 'Give a password'}</button></span>
           ${u.id !== state.me?.id ? `<span class="delete"><button class="button-link" data-user-delete="${u.id}" data-user-name="${esc(u.display_name)}">Delete</button></span>` : ''}
         </div>` : ''}
       </td>
@@ -1518,7 +1526,10 @@ async function renderUsers() {
         </select>
       </td>
       <td>${u.posts}</td>
-      <td>${u.can_sign_in ? 'Yes' : '<span class="muted">No password set</span>'}</td>
+      <td>${u.can_sign_in ? 'Yes'
+        : u.role === 'subscriber'
+          ? `<span class="muted">No &mdash; subscribers cannot${u.has_password ? ', even with a password' : ''}</span>`
+          : '<span class="muted">No password set</span>'}</td>
     </tr>`;
   }
 }
