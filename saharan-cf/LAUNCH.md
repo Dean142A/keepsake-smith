@@ -24,11 +24,25 @@ D1 holds 57 published posts and pages, 409 media rows, 180 terms, 13 users and
    Hooks** and run `scripts/set-deploy-hook.sh`, which checks the shape before
    storing anything. Until then Publish saves normally and the dashboard says
    the site will not update by itself.
-2. **Workers Builds has never produced a deployment.** Every deployment so far
-   says "Unknown (deployment)", which means a hand `wrangler deploy`. Pushes to
-   `main` are not triggering a build, so the connection or the build config
-   needs a look in the dashboard. Nothing is blocked on it:
-   `npm run publish:site` does the same two steps from any machine.
+2. ~~**Workers Builds has never produced a deployment.**~~ Root cause found:
+   the **Cloudflare Workers and Pages GitHub App was never installed** on the
+   account. The Builds page showed a repository, but the GitHub half of the
+   handshake had not completed, so no push event ever reached Cloudflare.
+
+   What finally pinned it down was looking at GitHub rather than at the build:
+   all 8 commits in the repository had `check-runs = 0` and `statuses = 0`.
+   A connected build project posts a check run for every build it starts, pass
+   or fail, so zero across an entire history is not a failing build — it is an
+   absent connection. Hours went into reading it as a build problem first.
+
+   ```bash
+   gh api repos/Dean142A/saharanstyles/commits/main/check-runs --jq .total_count
+   ```
+
+   That is the one-line check if builds ever stop arriving again. The fix is
+   **Settings → Builds → Connect** from the Cloudflare side, which installs the
+   app as part of the flow; installing it from GitHub alone does not configure
+   the project.
 3. **`RESEND_API_KEY`**, if you want contact-form messages forwarded as email.
    They are stored and shown in the admin's Messages screen either way, so
    nothing is lost without it.
