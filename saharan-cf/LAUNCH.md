@@ -18,6 +18,9 @@ D1 holds 57 published posts and pages, 409 media rows, 180 terms, 13 users and
 
 ## What is still yours to do
 
+0. ~~Workers Builds~~ — **working as of 1 December, 07:59 UTC.** Push to
+   `main`, a build runs, and its output is live about 45 seconds later.
+
 1. **The deploy hook** (step 4). The stored `DEPLOY_HOOK_URL` is not a URL —
    a paste into `wrangler secret put`'s masked prompt arrived truncated, 15
    characters of about 90. Copy it again from **Settings → Builds → Deploy
@@ -185,18 +188,32 @@ generator for local work.
 
 ### Checking a build actually deployed
 
-A green tick in the dashboard means the build finished, not that the Worker
-changed. Compare the version id:
+Two checks, in order. Did a build run at all:
 
 ```bash
-npx wrangler deployments list | tail -20
+gh api repos/Dean142A/saharanstyles/commits/main/check-runs \
+  --jq '.check_runs[0] | {status, conclusion}'
 ```
 
-A Workers Build shows a **source other than "Unknown (deployment)"** — that
-phrase means somebody ran `wrangler deploy` by hand.
-Note that connecting the repository does not build anything. Workers Builds
-waits for the next push to the tracked branch, so the first run needs either a
-commit or the dashboard's Retry button.
+And did its output reach readers:
+
+```bash
+curl -s https://www.saharanstyles.com/build-info.json
+```
+
+`builtAt` is written by the build itself, so a timestamp later than your last
+hand deploy is proof the pipeline ran the whole way through. The admin
+dashboard shows the same thing in words.
+
+**Do not use `wrangler deployments list` for this.** A Workers Build deploys
+by running `npx wrangler deploy`, so its deployment is listed exactly like a
+hand deploy — `Source: Unknown (deployment)`, authored by the account owner.
+Reading that phrase as "somebody deployed by hand" is wrong, and it cost
+hours here: it made a working build look like no build at all.
+
+Connecting the repository does not build anything by itself. Workers Builds
+waits for the next push to the tracked branch, so the first run needs a commit
+or the dashboard's Retry button.
 
 ### Verified from a clean clone
 
