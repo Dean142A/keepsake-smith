@@ -111,7 +111,8 @@ async function collect(env, version) {
               alt, title, caption, sizes, uploaded_at
          FROM media
         WHERE id IN (SELECT featured_media_id FROM posts WHERE ${PUBLISHED})
-           OR id IN (SELECT avatar_media_id FROM users)`),
+           OR id IN (SELECT avatar_media_id FROM users
+                      WHERE id IN (SELECT author_id FROM posts WHERE ${PUBLISHED}))`),
     q('SELECT from_path, to_path, status FROM redirects'),
     q('SELECT DISTINCT path FROM rebuild_queue WHERE done_at IS NULL'),
   ]);
