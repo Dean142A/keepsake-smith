@@ -66,9 +66,15 @@ export async function handleExport(request, env, ctx) {
   const res = new Response(body, {
     headers: securityHeaders({
       'content-type': 'application/json; charset=utf-8',
-      // s-maxage governs the edge copy; the key already changes on every
-      // content change, so a long life here costs no freshness.
-      'cache-control': 'public, max-age=60, s-maxage=86400',
+      // Two jobs. The key already changes on every admin write, so freshness
+      // there does not depend on this. What s-maxage buys is a ceiling on how
+      // often anyone can make the Worker scan the posts table: at 5 minutes
+      // that is 288 scans a day however hard the endpoint is hit, which is
+      // nothing against D1's daily budget. It doubles as the staleness window
+      // for a change made outside the admin -- a `wrangler d1 execute` by hand
+      // does not bump the version, and waiting five minutes is a better answer
+      // than remembering to bump it.
+      'cache-control': 'public, max-age=60, s-maxage=300',
       'x-robots-tag': 'noindex, nofollow',
       'x-export-cache': 'miss',
       'x-content-version': version,

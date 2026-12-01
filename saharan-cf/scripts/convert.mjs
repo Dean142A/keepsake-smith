@@ -104,13 +104,27 @@ for (const [url, rec] of Object.entries(remoteManifest)) {
 }
 
 // ---------------------------------------------------------------- terms
+//
+// Term names are rendered as text and escaped on the way out, so an entity
+// left in the stored value is printed literally: WordPress had the tag
+// "A&amp;W", which the archive heading then showed as `A&amp;W`. WordPress
+// stores some names pre-escaped, so they are decoded once on the way in.
+const decodeEntities = (s) =>
+  String(s ?? '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;|&#x27;/gi, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    // &amp; last, so "&amp;lt;" does not become "<".
+    .replace(/&amp;/g, '&');
+
 const termById = new Map();           // term_taxonomy_id -> row
 const termRows = [];
 for (const t of terms) {
   termById.set(t.id, t);
   termRows.push({
-    id: t.term_id, taxonomy: t.taxonomy, slug: t.slug, name: t.name,
-    description: t.description || null,
+    id: t.term_id, taxonomy: t.taxonomy, slug: t.slug, name: decodeEntities(t.name),
+    description: t.description ? decodeEntities(t.description) : null,
     parent_id: t.parent ? t.parent : null,
   });
 }

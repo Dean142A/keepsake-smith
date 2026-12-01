@@ -117,6 +117,31 @@ same key in R2 makes it resolve with no content change.
   upstream and are stored as literal `?` (e.g. `KÍL???TÀR`). Encoding repair
   cannot recover these — they need re-typing by an editor.
 
+### Images that were already broken
+
+Ten posts point at uploads that are absent from the WordPress copy as well, so
+there is nothing to re-upload: an editor has to replace them. Checked against
+the live site, 14 of 505 media URLs 404:
+
+| Post | Missing |
+|---|---|
+| why-did-everyone-hate-ourland-2025-and-was-it-that-bad | 3 |
+| fashion-and-fascism-how-authoritarian-regimes-dress-their-citizens | 2 |
+| exploring-lagos-fashion-week-through-a-physiologists-eyes | 2 |
+| a-night-at-nocturna-dancing-until-dawn-in-calabar | 1 |
+| fela-kuti-afrobeat-rebellion-comes-home-to-lagos | 1 |
+| inside-the-student-led-protests-rocking-edo-state | 1 |
+| meet-gabriella-nasky-jonaski-the-stylist-behind-the-viral-looks-from-raindance | 1 |
+| nigerians-on-why-they-love-temu-so-much | 1 |
+| nothing-is-sexier-than-a-girl-who-looks-coked-up | 1 |
+| what-even-is-a-gtco-fashion-weekend | 1 |
+
+`npm run check:media` regenerates this: it walks every `/media/` URL in `dist/`
+(`src`, `href` and each candidate in a `srcset`) and reports the ones that do
+not answer 200, with the page each is in. It is a report, not a gate — a build
+that failed on an image inherited from WordPress would block publishing for
+something the publisher cannot fix from the admin.
+
 ## Building the site
 
 Zero dependencies: the generator is plain Node using `node:sqlite`, so a full

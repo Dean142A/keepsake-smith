@@ -6,6 +6,7 @@
     "build": "node src/build/build.mjs --clean --out dist",
     "build:ci": "bash scripts/ci-build.sh",
     "build:incremental": "node src/build/build.mjs --out dist",
+    "check:media": "node scripts/check-media-links.mjs",
     "convert": "node scripts/convert.mjs",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev --local --var ALLOW_FORMS_WITHOUT_TURNSTILE:true",
