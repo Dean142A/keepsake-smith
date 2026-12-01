@@ -214,7 +214,10 @@ write('/404.html', page({ canonicalPath: '/404.html', title: 'Page not found', b
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((u) => `  <url><loc>${SITE_URL}${u.loc}</loc>${u.last ? `<lastmod>${String(u.last).slice(0, 10)}</lastmod>` : ''}<priority>${u.pri}</priority></url>`).join('\n')}
 </urlset>`);
-  write('/robots.txt', `User-agent: *\nAllow: /\nDisallow: /login-access/\nDisallow: /search/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
+  // /api/ is disallowed because the content export lives there: it serves only
+  // what is already on the site, but a crawler indexing a 700 KB JSON copy of
+  // every article would be duplicate content and wasted D1 reads.
+  write('/robots.txt', `User-agent: *\nAllow: /\nDisallow: /login-access/\nDisallow: /search/\nDisallow: /api/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
 }
 
 // ---------------------------------------------------------------- static assets

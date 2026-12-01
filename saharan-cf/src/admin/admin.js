@@ -137,7 +137,7 @@ async function renderDashboard() {
       <div class="postbox-header"><h2>Publishing</h2></div>
       <div class="inside">
         <p class="muted">Publishing a post rebuilds only that post, its archives and the homepage.
-        ${s.queuedRebuilds ? `<strong>${s.queuedRebuilds}</strong> path(s) are queued for the next build.` : 'Nothing is queued.'}</p>
+        ${s.queuedRebuilds ? `<strong>${s.queuedRebuilds}</strong> page(s) changed since the last rebuild.` : 'Everything is published.'}</p>
         <button class="button" id="deploy-now">Rebuild the site now</button>
       </div>
     </div>`;
@@ -353,7 +353,7 @@ async function renderEditor({ arg }) {
     try {
       const res = await api(`/posts/${id}`, { method: 'PUT', body: JSON.stringify(collect(status)) });
       $('#save-state').textContent = `Saved ${new Date().toLocaleTimeString()}`;
-      if (res.deploy?.ok) toast(`Saved. Rebuilding ${res.rebuild.queued} path(s).`);
+      if (res.deploy?.ok) toast('Saved. The site is rebuilding; it goes live in a minute or two.');
       else if (res.deploy && res.deploy.reason !== 'not-requested') toast(`Saved, but no build started: ${res.deploy.reason}`, 'warning');
       else toast('Saved.');
     } catch (err) {

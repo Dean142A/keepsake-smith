@@ -66,7 +66,7 @@ npx wrangler secret put TURNSTILE_SECRET_KEY
 ```
 
 ```bash
-npx wrangler secret put DEPLOY_HOOK_URL
+scripts/set-deploy-hook.sh
 ```
 
 - **SESSION_SECRET** — any long random string.
@@ -78,6 +78,13 @@ npx wrangler secret put DEPLOY_HOOK_URL
   comments, the newsletter and the contact form all refuse submissions.
 - **DEPLOY_HOOK_URL** — created in step 4; until then the admin's Publish
   button saves normally and reports "deploy hook not configured".
+  Copy the hook URL, then run `scripts/set-deploy-hook.sh` — it reads the
+  clipboard (or stdin), checks the value really is a
+  `api.cloudflare.com/.../workers/builds/deploy_hooks/<id>` URL and only then
+  stores it. `wrangler secret put` prompts with masked input, and a long paste
+  into that prompt can arrive truncated; the first attempt here stored 15
+  characters of a 90-character URL and the failure only surfaced later as a
+  502 from the admin. The script never echoes the value.
 
 ## 4. Workers Builds
 
@@ -93,26 +100,38 @@ Connecting the repository needs a GitHub OAuth grant, so it is a dashboard job.
 | Build command | `bash scripts/ci-build.sh` |
 | Deploy command | `npx wrangler deploy` |
 
-**Then add one build variable, or the first build will fail.** The build reads
-your content out of D1, and the credentials Workers Builds gives the *deploy*
-step are not available to the *build* command:
+**No build variables, no API token.** The build command needs no Cloudflare
+credentials at all: it reads the published content from the running Worker over
+HTTPS (`GET /api/export.json`), and Workers Builds authenticates the deploy
+step itself.
+
+That endpoint is public and deliberately narrow — published posts and pages,
+their media, terms and bylines, which the static site already serves. No
+drafts, no comments, no addresses, no `admin_email`. Each response is held in
+the Cloudflare cache under a key containing `content_version`, which every
+admin write bumps, so an open endpoint cannot be used to burn the Free plan's
+D1 row budget: a request costs one row read unless the content has actually
+changed. See `src/worker/routes/export.js`.
+
+The one optional variable:
 
 | Variable | Value |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | an API token with **D1:edit** on this account |
+| `TURNSTILE_SITE_KEY` | the public half of the Turnstile key pair |
 
-Create it at **My Profile → API Tokens → Create Token → Custom token**, scope
-it to D1:edit, and add it as an encrypted build variable. Nothing needs to be
-pasted anywhere else. If it is missing, the build stops with a message saying
-exactly this rather than a stack trace.
+`wrangler.toml` already holds it under `[vars]`; setting it as a build variable
+too is only useful if you would rather not commit it.
 
-Finally, copy the **deploy hook URL** the Builds page gives you into the
-`DEPLOY_HOOK_URL` secret from step 3. That is what closes the loop: Publish in
-the admin queues the stale paths and fires the hook.
+Finally, copy the **deploy hook URL** the Builds page gives you and run
+`scripts/set-deploy-hook.sh` (step 3). That is what closes the loop: Publish in
+the admin records the stale paths and fires the hook.
 
-`ci-build.sh` reads D1, drains `rebuild_queue` and regenerates only the stale
-paths; with an empty queue or no `dist/` it does a full build. `FULL_BUILD=1`
-forces one.
+Every CI build is a full rebuild. Regenerating 236 files from a 1 MB snapshot
+takes about a second, which is nothing beside container start and `npm ci`, and
+it cannot leave a page stale because the rebuild queue missed an edge. The
+queue is kept as an audit trail — the admin's Rebuild panel lists it — and the
+Worker closes it out when it fires the hook. `--only` still exists in the
+generator for local work.
 
 ### Checking a build actually deployed
 
@@ -124,13 +143,7 @@ npx wrangler deployments list | tail -20
 ```
 
 A Workers Build shows a **source other than "Unknown (deployment)"** — that
-phrase means somebody ran `wrangler deploy` by hand. A new version id with a
-build source, and an empty `rebuild_queue`, is the proof:
-
-```bash
-npx wrangler d1 execute saharanstyles --remote --command "SELECT count(*) AS pending FROM rebuild_queue WHERE done_at IS NULL;"
-```
-
+phrase means somebody ran `wrangler deploy` by hand.
 Note that connecting the repository does not build anything. Workers Builds
 waits for the next push to the tracked branch, so the first run needs either a
 commit or the dashboard's Retry button.
@@ -139,8 +152,8 @@ commit or the dashboard's Retry button.
 
 The exact sequence Workers Builds runs — `git clone`, `npm ci`,
 `bash scripts/ci-build.sh` — was tested against a fresh clone of the private
-repo: 81 packages, 236 files, 228 pages. The only thing it needed that a clean
-machine lacks is the API token above.
+repo: 81 packages, 236 files, 228 pages. It needs nothing a clean machine
+lacks — Node, a network route to the site, and no credentials.
 
 ## 5. Set a password
 

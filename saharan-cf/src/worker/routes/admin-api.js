@@ -6,6 +6,7 @@
 import { json, bad, sameOrigin } from '../lib/respond.js';
 import { currentUser, createSession, destroySession, sessionCookie, clearCookie, verifyPassword, can } from '../lib/auth.js';
 import { queueRebuild, triggerDeploy } from '../lib/deploy.js';
+import { bumpContentVersion } from './export.js';
 
 const nowIso = () => new Date().toISOString();
 const slugify = (s) =>
@@ -18,7 +19,24 @@ const toText = (html) =>
     .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ').trim();
 
+/**
+ * Every write here can change what the build would render, and the build reads
+ * /api/export.json, whose edge cache is keyed on `content_version`. Bumping it
+ * in one place rather than in each handler is the only way this does not drift
+ * out of date the next time a handler is added.
+ */
 export async function handleAdminApi(request, env, ctx, path) {
+  const res = await route(request, env, ctx, path);
+  const wrote = request.method !== 'GET' && res.status < 400
+    && path !== '/login' && path !== '/logout';
+  if (wrote) {
+    const bump = bumpContentVersion(env);
+    if (ctx && ctx.waitUntil) ctx.waitUntil(bump); else await bump;
+  }
+  return res;
+}
+
+async function route(request, env, ctx, path) {
   const url = new URL(request.url);
   const method = request.method;
 

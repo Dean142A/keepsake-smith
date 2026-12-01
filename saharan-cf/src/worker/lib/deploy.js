@@ -1,9 +1,13 @@
 // Incremental rebuilds (step 5) and the Workers Builds deploy hook.
 //
-// Publishing does not regenerate the whole site. It records the paths that the
-// change can have invalidated in `rebuild_queue`, then fires the build hook;
-// the build drains the queue and passes those paths to the generator as
-// `--only`, so a new post rewrites roughly a dozen files rather than 233.
+// Publishing records the paths the change can have invalidated in
+// `rebuild_queue`, then fires the Workers Builds hook.
+//
+// The queue is an audit trail, not an instruction: CI does a full rebuild every
+// time. Generating 233 pages from a 1 MB snapshot takes a couple of seconds,
+// which is noise next to container start and `npm ci`, and a full build cannot
+// leave a page stale because the queue logic missed an edge. `--only` is still
+// there in the generator for local work.
 
 /** Every path a change to this post can invalidate. */
 export async function affectedPaths(env, post) {
@@ -75,6 +79,13 @@ export async function triggerDeploy(env) {
       console.error('deploy hook failed', res.status, body);
       return { ok: false, reason: `the deploy hook returned ${res.status}. ${body || 'No detail returned.'}` };
     }
+    // Every CI build is a full rebuild, so a build that has been started will
+    // regenerate all of these whatever else lands before it finishes. Closing
+    // them here keeps the queue honest without the build needing D1 write
+    // credentials of its own.
+    await env.DB.prepare(
+      "UPDATE rebuild_queue SET done_at = datetime('now') WHERE done_at IS NULL",
+    ).run();
     return { ok: true, startedAt: new Date().toISOString() };
   } catch (err) {
     console.error('deploy hook threw', err && err.message);

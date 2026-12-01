@@ -11,6 +11,7 @@ import { handleSearch } from './routes/search.js';
 import { listComments, createComment } from './routes/comments.js';
 import { handleAdminApi } from './routes/admin-api.js';
 import { handleContact } from './routes/contact.js';
+import { handleExport } from './routes/export.js';
 import { currentUser } from './lib/auth.js';
 
 const CANONICAL_HOST = 'www.saharanstyles.com';
@@ -33,6 +34,10 @@ export default {
 
       // ---------------------------------------------------- public API
       if (pathname === '/api/search') return await handleSearch(request, env);
+
+      // The build reads its content from here, so it needs no credentials.
+      // Published content only -- see routes/export.js.
+      if (pathname === '/api/export.json') return await handleExport(request, env, ctx);
 
       if (pathname === '/api/comments') {
         if (request.method === 'GET') return await listComments(request, env);

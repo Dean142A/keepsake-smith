@@ -3,15 +3,19 @@
 #
 #   bash scripts/ci-build.sh
 #
-# Pulls the content out of D1, regenerates the site, and leaves dist/ for
-# `wrangler deploy` to upload as static assets.
+# It needs Node and nothing else: no Cloudflare API token, no `wrangler login`,
+# no build secrets. The published content comes from the running Worker's
+# /api/export.json (see src/worker/routes/export.js), and Workers Builds
+# authenticates the deploy step itself.
 #
-# Node is the only requirement — the SQL dump is replayed through node:sqlite
-# rather than the sqlite3 CLI, which the build image may not ship.
+# Every CI build is a full rebuild. Generating the whole site takes a couple of
+# seconds, which is nothing beside container start, so the alternative -- an
+# incremental build driven by the rebuild queue -- would trade that for the risk
+# of leaving a page stale whenever the queue missed an edge. `--only` is still
+# in the generator for local work.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DB_NAME="${D1_NAME:-saharanstyles}"
 # The generator renders the Turnstile widget only when it has the public site
 # key; wrangler.toml holds it under [vars], Workers Builds exposes it as env.
 export TURNSTILE_SITE_KEY="${TURNSTILE_SITE_KEY:-}"
@@ -19,30 +23,18 @@ WORK="${WORK:-.build}"
 SNAPSHOT="$WORK/d1.sqlite"
 mkdir -p "$WORK"
 
-# Not `wrangler d1 export`: it refuses any database with a virtual table, and
-# posts_fts is FTS5. fetch-content.mjs reads the content tables with SELECTs.
-echo "==> reading $DB_NAME from D1"
+echo "==> reading published content from the live Worker"
 node scripts/fetch-content.mjs "$SNAPSHOT"
 
-# Which paths are stale? The Worker queues them when a post is published.
-# An empty queue, or FULL_BUILD=1, means regenerate everything.
-ONLY_ARGS=()
-if [ "${FULL_BUILD:-0}" != "1" ] && [ -d dist ]; then
-  while IFS= read -r path; do
-    [ -n "$path" ] && ONLY_ARGS+=(--only "$path")
-  done < <(node scripts/fetch-content.mjs --queue-only)
+echo "==> full build"
+node src/build/build.mjs --db "$SNAPSHOT" --out dist --clean
+
+PAGES=$(find dist -name '*.html' | wc -l | tr -d ' ')
+echo "==> dist/ ready ($PAGES pages)"
+
+# A build that produced almost nothing would otherwise deploy an empty site
+# over a working one. The real count is in the low hundreds.
+if [ "$PAGES" -lt 20 ]; then
+  echo "Refusing to deploy: only $PAGES pages were generated." >&2
+  exit 1
 fi
-
-if [ ${#ONLY_ARGS[@]} -gt 0 ]; then
-  echo "==> incremental build: $(( ${#ONLY_ARGS[@]} / 2 )) path(s)"
-  node src/build/build.mjs --db "$SNAPSHOT" --out dist "${ONLY_ARGS[@]}"
-else
-  echo "==> full build"
-  node src/build/build.mjs --db "$SNAPSHOT" --out dist --clean
-fi
-
-# Mark the queue drained. Done after the build so a failed build retries them.
-npx wrangler d1 execute "$DB_NAME" --remote -y \
-  --command "UPDATE rebuild_queue SET done_at = datetime('now') WHERE done_at IS NULL;" >/dev/null
-
-echo "==> dist/ ready ($(find dist -name '*.html' | wc -l | tr -d ' ') pages)"

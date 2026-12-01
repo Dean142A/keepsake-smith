@@ -128,9 +128,8 @@ npm run build                      # full build into dist/
 node src/build/build.mjs --out dist --only /some-post/ --only /category/culture/
 ```
 
-`--only` writes just the listed paths — that is the hook the incremental
-rebuild (step 5) uses to regenerate a post, its archives and the homepage
-instead of the whole site.
+`--only` writes just the listed paths. CI does not use it — see *Rebuilds*
+below — but it makes a local one-page check instant.
 
 Output: 227 HTML pages (51 posts, 5 pages, 10 category archives, 131 tag
 archives, 11 author archives, all paginated 10 per page), plus `/feed/index.xml`
@@ -239,15 +238,19 @@ Uploads go straight to R2. SVG is deliberately rejected on upload — the
 migrated library holds 23 from Elementor, but accepting new ones means
 accepting active content; existing SVGs are served with a sandboxing CSP.
 
-## Incremental rebuilds
+## Rebuilds
 
-Publishing does not regenerate the site. The Worker records the affected paths
-in `rebuild_queue` and fires the deploy hook; `scripts/ci-build.sh` drains the
-queue and passes them to the generator as `--only`.
+Publishing in the admin records the affected paths in `rebuild_queue` and fires
+the Workers Builds deploy hook. Editing one post queues **14 paths** (the post,
+its category and author archives, their page 2s, the homepage, `/all/`, the
+feed and the sitemap).
 
-Measured: editing one post queues **14 paths** (the post, its category and
-author archives, their page 2s, the homepage, `/all/`, the feed and sitemap)
-and the build rewrites **3-14 files instead of 228**.
+CI then does a **full rebuild** regardless. Generating all 236 files from the
+snapshot takes about a second — noise beside container start and `npm ci` — so
+driving the build from the queue would trade nothing measurable for the risk of
+leaving a page stale whenever the queue missed an edge. The queue stays as an
+audit trail, shown in the admin's Rebuild panel, and the Worker closes it out
+when it fires the hook.
 
 Set this as the Workers Builds build command:
 
@@ -255,15 +258,41 @@ Set this as the Workers Builds build command:
 bash scripts/ci-build.sh
 ```
 
-`FULL_BUILD=1` forces a complete rebuild.
+### The build needs no credentials
 
-**`wrangler d1 export` is not usable here.** It refuses any database holding a
-virtual table — `posts_fts` is FTS5 — and fails with *"cannot export databases
-with virtual tables"*. `scripts/fetch-content.mjs` reads each content table
-with a SELECT instead and replays it into a local SQLite. The snapshot has no
-FTS table at all: search runs in the Worker against D1, and the generator
-never queries it. The script needs nothing but Node, so it does not matter
-whether the build image ships the `sqlite3` binary.
+Workers Builds authenticates the *deploy* step but gives the *build* command
+nothing. A build that read D1 with `wrangler d1 execute --remote` would
+therefore need its own `CLOUDFLARE_API_TOKEN` as a build variable — a
+long-lived account token, stored in a dashboard, in exchange for content that
+is already public.
+
+Instead the build reads `GET /api/export.json` from the running Worker:
+published posts and pages, their media, terms and bylines. No drafts, no
+comments, no addresses, no `admin_email`; the allow-lists in
+`src/worker/routes/export.js` are the boundary. So the build needs Node and a
+network route and nothing else, locally or in CI.
+
+D1 reads are metered, so each response is held in the Cloudflare cache under a
+key containing `content_version` — bumped centrally by every admin write. A
+request costs one row read; only a real content change can force a full scan,
+and a visitor cannot vary the cache key. `robots.txt` disallows `/api/` and the
+response carries `X-Robots-Tag: noindex`.
+
+`scripts/fetch-content.mjs --via-wrangler` still reads D1 directly for anyone
+logged in with `wrangler login`, which is the only way to build *drafts*.
+
+**`wrangler d1 export` is not usable either way.** It refuses any database
+holding a virtual table — `posts_fts` is FTS5 — and fails with *"cannot export
+databases with virtual tables"*. The snapshot has no FTS table at all: search
+runs in the Worker against D1, and the generator never queries it. Replaying it
+through `node:sqlite` also means it does not matter whether the build image
+ships the `sqlite3` binary.
+
+### Verified
+
+Building from the export reproduces the previous build byte for byte: deploying
+it uploaded **1 changed file of 236**, and that file is `/feed/index.xml`, whose
+`<lastBuildDate>` is the current time.
 
 ## Cloudflare setup
 
@@ -289,7 +318,7 @@ Secrets, set with `wrangler secret put`:
 |---|---|
 | `SESSION_SECRET` | signs admin session cookies |
 | `TURNSTILE_SECRET_KEY` | comment spam protection |
-| `DEPLOY_HOOK_URL` | Workers Builds hook, fired by Publish |
+| `DEPLOY_HOOK_URL` | Workers Builds hook, fired by Publish (use `scripts/set-deploy-hook.sh`) |
 | `RESEND_API_KEY` | contact form mail (Workers cannot send mail directly) |
 
 Turnstile fails closed in production when `TURNSTILE_SECRET_KEY` is absent, and
