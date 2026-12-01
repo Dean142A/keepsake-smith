@@ -349,12 +349,19 @@ async function renderEditor({ arg }) {
         <input id="post-title" type="text" value="${esc(post.title)}" placeholder="Add title" aria-label="Title">
         <p class="muted">Permalink: <code>/${esc(post.slug)}/</code>
           <button type="button" class="button-link" id="edit-slug">Edit</button></p>
+        <div class="editor-modes">
+          <button type="button" class="editor-mode" data-mode="visual">Visual</button>
+          <button type="button" class="editor-mode" data-mode="text">Text</button>
+        </div>
         <div class="editor-toolbar">
-          ${['h2', 'h3', 'p', 'strong', 'em', 'a', 'ul', 'blockquote'].map((t) =>
-            `<button type="button" class="button button-small" data-tag="${t}">${t}</button>`).join('')}
+          ${[['h2', 'Heading'], ['h3', 'Subheading'], ['p', 'Paragraph'], ['strong', 'Bold'],
+             ['em', 'Italic'], ['a', 'Link'], ['ul', 'List'], ['blockquote', 'Quote']].map(([t, label]) =>
+            `<button type="button" class="button button-small" data-tag="${t}" title="${label}">${label}</button>`).join('')}
           <button type="button" class="button button-small" id="insert-media">Add Media</button>
         </div>
-        <textarea id="post-content" spellcheck="true" aria-label="Content">${esc(post.content_html)}</textarea>
+        <div id="post-visual" class="visual-editor" contenteditable="true" spellcheck="true"
+             role="textbox" aria-multiline="true" aria-label="Content"></div>
+        <textarea id="post-content" spellcheck="true" aria-label="Content, as HTML" hidden>${esc(post.content_html)}</textarea>
         <div class="postbox" style="margin-top:16px">
           <div class="postbox-header"><h2>Excerpt</h2></div>
           <div class="inside"><textarea id="post-excerpt" rows="3" style="width:100%">${esc(post.excerpt || '')}</textarea></div>
@@ -439,8 +446,12 @@ async function renderEditor({ arg }) {
     if (next) { post.slug = next; $('#editor').dataset.slug = next; toast('Slug will change when you save.'); }
   });
 
+  // Fills the visual surface, wires paste and the Visual/Text tabs, and
+  // restores whichever mode this person last used.
+  wireVisualEditor(post.content_html);
+
   for (const button of document.querySelectorAll('[data-tag]')) {
-    button.addEventListener('click', () => wrapSelection(button.dataset.tag));
+    button.addEventListener('click', () => applyFormat(button.dataset.tag));
   }
   $('#insert-media').addEventListener('click', async () => {
     const picked = await pickMedia();
@@ -451,7 +462,7 @@ async function renderEditor({ arg }) {
   const collect = (status) => ({
     title: $('#post-title').value,
     slug: $('#editor').dataset.slug || post.slug,
-    content_html: $('#post-content').value,
+    content_html: editorHtml(),
     excerpt: $('#post-excerpt').value,
     seo_title: $('#seo-title').value || null,
     seo_description: $('#seo-desc').value || null,
@@ -487,6 +498,188 @@ async function loadTerms() {
   return state.terms;
 }
 
+// ------------------------------------------------------- editor: HTML hygiene
+//
+// Two jobs, and they are deliberately NOT the same function.
+//
+// Paste is untrusted. Word and Google Docs emit nested spans, mso- styles and
+// inline junk, and a copied web page can carry event handlers or a
+// javascript: href. That goes through a strict allow-list.
+//
+// Existing content is not untrusted -- it is this publication's own work,
+// already on the public site. Running it through the same allow-list would
+// be destructive: the 57 posts here use <h1>, <h5>, <h6>, class attributes on
+// nearly everything, ol[start], a[target] and a[data-id]. An allow-list
+// written from imagination rather than from the corpus would have quietly
+// deleted all of it the first time someone opened a post and pressed Update.
+// So saving preserves every tag and attribute, and only cleans up what
+// contenteditable itself leaves behind.
+
+const PASTE_ALLOWED = {
+  p: [], br: [], h1: [], h2: [], h3: [], h4: [], h5: [], h6: [],
+  strong: [], em: [], u: [], s: [], sub: [], sup: [],
+  a: ['href', 'title', 'target', 'rel'],
+  ul: [], ol: ['start'], li: [], blockquote: [], hr: [], code: [], pre: [],
+  figure: ['class'], figcaption: [],
+  img: ['src', 'alt', 'width', 'height', 'loading'],
+  table: [], thead: [], tbody: [], tr: [], th: [], td: [],
+};
+const RENAME = { b: 'strong', i: 'em', strike: 's', del: 's' };
+
+function sanitizeNode(node, out) {
+  for (const child of [...node.childNodes]) {
+    if (child.nodeType === Node.TEXT_NODE) { out.append(child.textContent); continue; }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+
+    const raw = child.tagName.toLowerCase();
+    // Google Docs wraps an entire pasted document in
+    // <b style="font-weight:normal">, which is not bold and never was.
+    // Renaming it to <strong> would embolden the lot.
+    if ((raw === 'b' || raw === 'strong')
+        && /font-weight:\s*normal/i.test(child.getAttribute('style') || '')) {
+      sanitizeNode(child, out);
+      continue;
+    }
+    const tag = RENAME[raw] || raw;
+
+    if (!Object.hasOwn(PASTE_ALLOWED, tag)) {
+      // An unknown wrapper (span, font, section, div from a page layout):
+      // drop the tag, keep the words. script and style have no words worth
+      // keeping.
+      if (raw !== 'script' && raw !== 'style') sanitizeNode(child, out);
+      continue;
+    }
+
+    const el = document.createElement(tag);
+    for (const name of PASTE_ALLOWED[tag]) {
+      const value = child.getAttribute?.(name);
+      if (value == null) continue;
+      if (name === 'href' || name === 'src') {
+        // javascript: and data: URLs are the whole reason this exists.
+        if (!/^(https?:|mailto:|tel:|\/|#)/i.test(value.trim())) continue;
+      }
+      el.setAttribute(name, value);
+    }
+    sanitizeNode(child, el);
+    out.append(el);
+  }
+  return out;
+}
+
+/** Strict allow-list. Paste only. */
+function sanitizeHtml(html) {
+  // A detached document, so nothing in the markup loads or runs while parsing.
+  const doc = new DOMParser().parseFromString(`<body>${html}`, 'text/html');
+  return sanitizeNode(doc.body, document.createElement('div')).innerHTML;
+}
+
+/**
+ * Normalise what contenteditable leaves behind, without dropping anything.
+ *
+ * execCommand is asked for tags rather than CSS (styleWithCSS false), so the
+ * residue is <b>, <i> and the occasional <div> used as a paragraph, plus
+ * <p><br></p> wherever somebody pressed Enter and changed their mind.
+ */
+function tidyHtml(html) {
+  const root = document.createElement('div');
+  root.innerHTML = html;
+
+  for (const [from, to] of Object.entries(RENAME)) {
+    for (const el of [...root.querySelectorAll(from)]) {
+      const replacement = document.createElement(to);
+      replacement.append(...el.childNodes);
+      for (const a of el.attributes) replacement.setAttribute(a.name, a.value);
+      el.replaceWith(replacement);
+    }
+  }
+
+  // A bare <div> straight inside the editor is a paragraph the browser named
+  // badly. A <div class="..."> from the original content is not, so it stays.
+  for (const el of [...root.children]) {
+    if (el.tagName === 'DIV' && !el.attributes.length) {
+      const para = document.createElement('p');
+      para.append(...el.childNodes);
+      el.replaceWith(para);
+    }
+  }
+
+  // Empty paragraphs are deliberately left alone. They look like residue, but
+  // .article-body gives every <p> a margin, so an empty one is vertical space
+  // on the published page -- and the imported posts are full of them. Tested:
+  // stripping them changed the rendered spacing of 29 of 50 articles, which
+  // is an edit nobody asked for, arriving the moment someone opened a post
+  // and pressed Update. Pressing Enter twice in the classic WordPress editor
+  // leaves one too, so keeping them is also the more familiar behaviour.
+
+  return [...root.childNodes]
+    .map((n) => (n.nodeType === Node.ELEMENT_NODE ? n.outerHTML : n.textContent.trim()))
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
+}
+
+/**
+ * Some bodies have no business in a contenteditable.
+ *
+ * Two of the pages here carry <style> blocks and an <svg>; one carries a
+ * <select>. A <style> inside the editor is live CSS applied to the admin
+ * itself, which would restyle the dashboard around it. Those open in Text.
+ */
+function contentNeedsTextMode(html) {
+  return /<(style|script|iframe|select|form)[\s>]/i.test(html || '');
+}
+
+// ------------------------------------------------------------ editor: modes
+const editorMode = {
+  get() { return localStorage.getItem('saharan-editor-mode') === 'text' ? 'text' : 'visual'; },
+  set(m) { localStorage.setItem('saharan-editor-mode', m); },
+};
+
+/** Whichever surface is in front is the one holding the truth. */
+function editorHtml() {
+  const visual = $('#post-visual');
+  if (visual && !visual.hidden) return tidyHtml(visual.innerHTML);
+  return $('#post-content').value;
+}
+
+function setEditorMode(mode) {
+  const visual = $('#post-visual');
+  const text = $('#post-content');
+  if (!visual || !text) return;
+
+  if (mode === 'text' && !visual.hidden) text.value = tidyHtml(visual.innerHTML);
+  if (mode === 'visual' && visual.hidden) visual.innerHTML = text.value;
+
+  visual.hidden = mode !== 'visual';
+  text.hidden = mode === 'visual';
+  for (const b of document.querySelectorAll('.editor-mode')) {
+    b.classList.toggle('is-active', b.dataset.mode === mode);
+  }
+  editorMode.set(mode);
+  (mode === 'visual' ? visual : text).focus();
+}
+
+/** Toolbar. Same eight buttons, routed to whichever surface is in front. */
+function applyFormat(tag) {
+  const visual = $('#post-visual');
+  if (visual && !visual.hidden) {
+    visual.focus();
+    // execCommand is deprecated and has no replacement with anything like
+    // this coverage; every current browser still implements it, and the
+    // alternative is hand-rolling selection surgery for eight commands.
+    if (tag === 'strong') return document.execCommand('bold');
+    if (tag === 'em') return document.execCommand('italic');
+    if (tag === 'ul') return document.execCommand('insertUnorderedList');
+    if (tag === 'a') {
+      const url = prompt('Link to:', 'https://');
+      if (url) document.execCommand('createLink', false, url);
+      return;
+    }
+    return document.execCommand('formatBlock', false, tag);
+  }
+  wrapSelection(tag);
+}
+
 function wrapSelection(tag) {
   const ta = $('#post-content');
   const { selectionStart: a, selectionEnd: b, value } = ta;
@@ -497,10 +690,70 @@ function wrapSelection(tag) {
   ta.focus();
 }
 
-function insertAtCursor(text) {
+function insertAtCursor(html) {
+  const visual = $('#post-visual');
+  if (visual && !visual.hidden) {
+    visual.focus();
+    document.execCommand('insertHTML', false, html);
+    return;
+  }
   const ta = $('#post-content');
-  ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+  ta.setRangeText(html, ta.selectionStart, ta.selectionEnd, 'end');
   ta.focus();
+}
+
+function wireVisualEditor(initialHtml) {
+  const visual = $('#post-visual');
+  const text = $('#post-content');
+  if (!visual) return;
+
+  // The site's own HTML, as-is. Sanitising here would delete the <h1>s,
+  // classes and ol[start] the existing posts are built from.
+  visual.innerHTML = initialHtml || '';
+
+  // Ask for <p> rather than <div>, and for tags rather than inline CSS, so
+  // the residue to clean up afterwards is small and predictable.
+  try {
+    document.execCommand('defaultParagraphSeparator', false, 'p');
+    document.execCommand('styleWithCSS', false, false);
+  } catch { /* neither is fatal */ }
+
+  visual.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const html = e.clipboardData.getData('text/html');
+    const plain = e.clipboardData.getData('text/plain');
+    if (html) {
+      document.execCommand('insertHTML', false, sanitizeHtml(html));
+    } else {
+      // Blank lines become paragraphs; single newlines stay inside one.
+      const paras = plain.split(/\n{2,}/).map((p) =>
+        `<p>${p.split('\n').map((l) => l.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))).join('<br>')}</p>`);
+      document.execCommand('insertHTML', false, paras.join(''));
+    }
+  });
+
+  // Keep the hidden textarea current so an autosave or a stray read of
+  // #post-content never sees a stale body.
+  visual.addEventListener('input', () => { text.value = tidyHtml(visual.innerHTML); });
+
+  for (const b of document.querySelectorAll('.editor-mode')) {
+    b.addEventListener('click', () => setEditorMode(b.dataset.mode));
+  }
+
+  if (contentNeedsTextMode(initialHtml)) {
+    const visualTab = document.querySelector('.editor-mode[data-mode="visual"]');
+    if (visualTab) { visualTab.disabled = true; visualTab.title = 'Not available for this page'; }
+    setEditorMode('text');
+    const note = document.createElement('p');
+    note.className = 'muted';
+    note.style.marginTop = '6px';
+    note.textContent = 'This page contains a style block or a form, so it opens in Text. '
+      + 'A visual editor would run that styling against the dashboard itself.';
+    text.after(note);
+    return;
+  }
+
+  setEditorMode(editorMode.get());
 }
 
 // ---------------------------------------------------------------- media

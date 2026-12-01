@@ -184,6 +184,42 @@ tr:hover .row-actions, tr:focus-within .row-actions { visibility: visible; }
   font-size: 13px; line-height: 1.6; resize: vertical;
 }
 .editor-toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+
+/* Visual / Text, as WordPress labels them, sitting on the top edge of the
+   editor the way its tabs do. */
+.editor-modes { display: flex; gap: 2px; margin-bottom: -1px; }
+.editor-mode {
+  font: inherit; font-size: 13px; padding: 5px 12px; cursor: pointer;
+  border: 1px solid var(--wp-border); border-bottom: 0;
+  background: #f0f0f1; color: #646970; border-radius: 3px 3px 0 0;
+}
+.editor-mode.is-active { background: #fff; color: #1d2327; font-weight: 600; }
+
+/* The visual surface. Headings are serif here because they are serif on the
+   site -- a what-you-see editor that shows a different typeface than the
+   page is only half telling the truth. */
+.visual-editor {
+  width: 100%; min-height: 460px; padding: 16px 18px; overflow-y: auto;
+  border: 1px solid var(--wp-border); background: #fff;
+  font-size: 16px; line-height: 1.7; color: #1d2327;
+}
+.visual-editor:focus { outline: 0; border-color: var(--wp-blue); box-shadow: 0 0 0 1px var(--wp-blue); }
+.visual-editor > :first-child { margin-top: 0; }
+.visual-editor h2, .visual-editor h3, .visual-editor h4 {
+  font-family: Didot, "Bodoni MT", Georgia, serif; font-weight: 400; line-height: 1.25;
+}
+.visual-editor h2 { font-size: 27px; margin: 1.4em 0 .5em; }
+.visual-editor h3 { font-size: 22px; margin: 1.3em 0 .4em; }
+.visual-editor blockquote {
+  margin: 1.2em 0; padding-left: 16px; border-left: 3px solid var(--wp-border); color: #50575e;
+}
+.visual-editor img { max-width: 100%; height: auto; }
+.visual-editor figure { margin: 1.2em 0; }
+.visual-editor figcaption { font-size: 13px; color: #646970; margin-top: 6px; }
+.visual-editor a { color: var(--wp-blue); text-decoration: underline; }
+.visual-editor:empty::before {
+  content: 'Write your story\2026'; color: #8c8f94;
+}
 .submitbox { display: grid; gap: 10px; }
 .submitbox .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .term-list { max-height: 190px; overflow-y: auto; border: 1px solid #dcdcde; padding: 8px; background: #fff; }

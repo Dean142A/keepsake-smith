@@ -3,13 +3,60 @@
    container 1662 with 33px gutters, ticker 57, nav band 93 between 1px rules,
    nav dividers and Subscribe button 58 tall, card columns 520 with 51 gaps. */
 
+/* Bodoni Moda, self-hosted. SIL Open Font License, so the files ship with the
+   site rather than pulling fonts.googleapis.com into every page load.
+   Variable across 400-900 and optical size 6-96; `opsz` is left to `auto` so
+   a 112px hero and a 20px card heading get the contrast each wants.
+
+   Three faces because Google's standard subsets do not cover this
+   publication's own languages. `latin` and `latin-ext` stop short of
+   U+1EA0-1EF1, which is where Yoruba's dot-below vowels live, and neither
+   carries the combining tone marks that stack on them -- a headline like
+   "KILENTAR" with its marks would have fallen back to a system serif for
+   exactly the characters that matter most here. The third face is subset to
+   that block and costs 8 KB.
+
+   If the magazine starts publishing in a language that needs something else,
+   the gap shows up as mismatched glyphs in headings, and the fix is another
+   subset: fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,400..900&text=<the characters> */
+@font-face {
+  font-family: 'Bodoni Moda';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url(/fonts/bodoni-moda-african.woff2) format('woff2');
+  unicode-range: U+0300-0303, U+0306, U+0309, U+031B, U+0323, U+1EA0-1EF1;
+}
+@font-face {
+  font-family: 'Bodoni Moda';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url(/fonts/bodoni-moda-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Bodoni Moda';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url(/fonts/bodoni-moda-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
-  --bg:         #FFFFFF;
+  /* A very light brown. Warm enough to read as a tint rather than a dirty
+     white, light enough to keep body text well past AA. */
+  --bg:         #F5EFE6;
   --ink:        #000000;
   --body:       #1A1A1A;
-  --muted:      #767676;   /* kickers, excerpts, meta */
-  --rule:       #929292;   /* the 1px rules above/below the nav and sections */
-  --divider:    #DEDEDE;   /* the lighter 1px lines between nav items and cards */
+  /* Darkened from #767676: that was 4.54:1 on white, which only just cleared
+     AA, and the tinted page would have dropped it to 3.97:1. This is 4.66:1
+     on --bg. */
+  --muted:      #6B6B6B;   /* kickers, excerpts, meta */
+  /* Warmed to match the page. Cold greys on a beige ground read as dirt. */
+  --rule:       #8C857A;   /* the 1px rules above/below the nav and sections */
+  --divider:    #D9D2C6;   /* the lighter 1px lines between nav items and cards */
   --bar:        #262626;   /* ticker bar, Subscribe */
   --bar-label:  #363636;   /* the "Now Reading" block */
   --dark:       #1A1A1A;   /* the editorial dark band */
@@ -17,6 +64,9 @@
   --dark-muted: rgba(255,255,255,.62);
 
   --font: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  /* Headings only. The fallbacks are the closest didones commonly installed,
+     so a swap before the webfont lands shifts weight rather than character. */
+  --font-display: "Bodoni Moda", "Didot", "Bodoni MT", "Playfair Display", Georgia, serif;
   --container: 1728px;   /* 1662 content + 2 x 33 gutter */
   --gutter: 33px;
   --radius: 14px;          /* post hero and in-article images */
@@ -37,7 +87,14 @@ body {
 
 img, svg, video { max-width: 100%; height: auto; display: block; }
 a { color: inherit; text-decoration: none; }
-h1, h2, h3, h4 { margin: 0; font-weight: 400; letter-spacing: -0.01em; }
+h1, h2, h3, h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  /* Didones are already wide-set; the sans-serif's negative tracking would
+     close the counters and muddy them at display sizes. */
+  letter-spacing: 0;
+}
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
 .container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
@@ -303,7 +360,7 @@ button.chip:hover { border-color: var(--ink); }
 
 /* ---------------------------------------------------------------- archive */
 .archive-head { padding: 72px 0 0; }
-.archive-head h1 { font-size: 86px; line-height: 1.05; font-weight: 300; color: var(--ink); letter-spacing: -0.02em; }
+.archive-head h1 { font-size: 86px; line-height: 1.05; font-weight: 400; color: var(--ink); letter-spacing: 0; }
 .archive-head p { font-size: 18px; color: var(--muted); margin: 18px 0 0; max-width: 70ch; }
 .archive-tools { margin: 74px 0 44px; }
 .sort-select {
@@ -316,12 +373,12 @@ button.chip:hover { border-color: var(--ink); }
 
 /* ---------------------------------------------------------------- page */
 .page-narrow { max-width: 980px; margin-inline: auto; padding: 72px 0 40px; }
-.page-narrow h1 { font-size: 64px; line-height: 1.1; font-weight: 300; color: var(--ink); margin-bottom: 34px; }
+.page-narrow h1 { font-size: 64px; line-height: 1.1; font-weight: 400; color: var(--ink); margin-bottom: 34px; }
 .page-narrow .article-body { max-width: none; }
 
 /* ---------------------------------------------------------------- contact */
 .contact-hero { text-align: center; padding: 120px 0 0; }
-.contact-hero h1 { font-size: 112px; line-height: 1.08; font-weight: 300; letter-spacing: -0.03em; color: var(--ink); }
+.contact-hero h1 { font-size: 112px; line-height: 1.08; font-weight: 400; letter-spacing: 0; color: var(--ink); }
 .contact-hero p { font-size: 18px; line-height: 1.7; color: var(--muted); max-width: 72ch; margin: 56px auto 0; text-align: left; }
 .contact-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: start; padding: 90px 0 120px; }
 .contact-arrow { align-self: end; }
