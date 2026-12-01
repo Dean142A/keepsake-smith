@@ -1,10 +1,11 @@
 // The Contact page's form. The old Elementor form posted through WordPress;
 // Workers cannot send mail directly, so the message is stored in D1 first and
-// forwarded by email only if RESEND_API_KEY is set. Storing first means a
+// forwarded through Brevo only if BREVO_API_KEY is set. Storing first means a
 // missing or failing mail provider never loses a reader's message.
 
 import { json, bad, sameOrigin } from '../lib/respond.js';
 import { verifyTurnstile } from '../lib/turnstile.js';
+import { send } from '../lib/mail.js';
 
 const clean = (s, max) => String(s ?? '').replace(/<[^>]*>/g, '').trim().slice(0, max);
 
@@ -47,25 +48,21 @@ export async function handleContact(request, env) {
   return json({ message: 'Thanks — your message is with us. We reply to most within a few days.' }, { status: 201 });
 }
 
-/** Forward to the site's admin address. Returns false when not configured. */
+/**
+ * Forward to the site's admin address. Returns false when mail is not
+ * configured or the provider refused; the message is already in D1 either
+ * way, so a failure here costs visibility, not the reader's words.
+ */
 async function forward(env, { name, email, message }) {
-  if (!env.RESEND_API_KEY) return false;
   const to = await env.DB.prepare("SELECT value FROM settings WHERE key = 'admin_email'").first();
   if (!to?.value) return false;
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        from: 'Saharan Styles <noreply@saharanstyles.com>',
-        to: [to.value],
-        reply_to: email,
-        subject: `Contact form: ${name}`,
-        text: `${name} <${email}> wrote:\n\n${message}`,
-      }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  const result = await send(env, {
+    to: to.value,
+    subject: `Contact form: ${name}`,
+    text: `${name} <${email}> wrote:\n\n${message}\n\n--\nRead and reply in the admin: ${env.SITE_URL}/login-access/#/messages`,
+    // So hitting reply in a mail client answers the reader, not the site.
+    replyTo: email,
+    replyToName: name,
+  });
+  return result.ok;
 }

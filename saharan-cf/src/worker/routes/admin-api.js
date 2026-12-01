@@ -8,6 +8,7 @@ import { currentUser, createSession, destroySession, sessionCookie, clearCookie,
 import { queueRebuild, triggerDeploy } from '../lib/deploy.js';
 import { bumpContentVersion, contentVersion } from './export.js';
 import { turnstileConfigured } from '../lib/turnstile.js';
+import { send as sendMail, mailConfigured } from '../lib/mail.js';
 
 const nowIso = () => new Date().toISOString();
 const slugify = (s) =>
@@ -78,6 +79,7 @@ async function route(request, env, ctx, path) {
       // only by the honeypot and the per-IP limit, and the owner should know.
       turnstile: turnstileConfigured(env) ? 'on' : 'off',
       deployHook: describeHook(env.DEPLOY_HOOK_URL).looksLikeWorkersHook ? 'on' : 'off',
+      mail: mailConfigured(env) ? 'on' : 'off',
       // What readers are actually being served, against what the database
       // holds. A hook that fires into a disconnected build project reports
       // success and changes nothing, so "it said it was rebuilding" is not
@@ -163,6 +165,28 @@ async function route(request, env, ctx, path) {
       await env.DB.prepare('UPDATE contact_messages SET status = ? WHERE id = ?').bind(body.status, id).run();
       return json({ ok: true });
     }
+  }
+
+  // ------------------------------------------------------------- mail test
+  // Proof, not a setting. A key can be stored, valid, and still produce no
+  // mail -- Brevo refuses a sender address that is not verified on the
+  // account, and nothing in the contact flow would surface that: the message
+  // is saved either way and `emailed` just stays 0. One button that sends a
+  // real email and shows Brevo's own words is the shortest way to know.
+  if (path === '/mail-test' && method === 'POST') {
+    if (!can(user, 'moderate')) return bad('Not allowed', 403);
+    const to = await env.DB.prepare("SELECT value FROM settings WHERE key = 'admin_email'").first();
+    if (!to?.value) return bad('No admin_email is set, so there is nowhere to send a test.');
+    const at = nowIso();
+    const result = await sendMail(env, {
+      to: to.value,
+      subject: 'Saharan Styles: test email',
+      text: `This is a test from the Saharan Styles admin, sent at ${at}.\n\n`
+        + 'If it arrived, the contact form will forward messages to this address.\n'
+        + `Requested by ${user.display_name || user.login}.`,
+    });
+    if (!result.ok) return json({ ...result, error: result.reason }, { status: 502 });
+    return json({ ok: true, to: to.value, id: result.id || null });
   }
 
   // ----------------------------------------------------------- subscribers

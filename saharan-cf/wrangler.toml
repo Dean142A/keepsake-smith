@@ -61,7 +61,8 @@ TURNSTILE_SITE_KEY = "0x4AAAAAAGaueEyrAfxhnUzJ"
 #   TURNSTILE_SECRET_KEY  - comment/contact/newsletter spam protection
 #   DEPLOY_HOOK_URL       - Workers Builds hook, fired on Publish
 #                           (set it with scripts/set-deploy-hook.sh)
-#   RESEND_API_KEY        - transactional mail for the contact form
+#   BREVO_API_KEY         - transactional mail for the contact form
+#                           (set it with scripts/set-brevo-key.sh)
 #
 # There is deliberately no session-signing secret. An admin session is an
 # opaque 256-bit random token; only its SHA-256 lives in the sessions table,

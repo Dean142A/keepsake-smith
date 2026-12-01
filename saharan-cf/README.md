@@ -355,7 +355,7 @@ Secrets, set with `wrangler secret put`:
 |---|---|
 | `TURNSTILE_SECRET_KEY` | spam protection on the comment, contact and newsletter forms |
 | `DEPLOY_HOOK_URL` | Workers Builds hook, fired by Publish (use `scripts/set-deploy-hook.sh`) |
-| `RESEND_API_KEY` | contact form mail (Workers cannot send mail directly) |
+| `BREVO_API_KEY` | contact form mail, via Brevo (Workers cannot send mail directly) |
 
 There is deliberately **no session-signing secret**. An admin session is an
 opaque 256-bit random token and only its SHA-256 is stored, so a dump of the

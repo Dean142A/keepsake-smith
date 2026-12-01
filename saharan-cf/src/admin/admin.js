@@ -129,6 +129,7 @@ async function renderDashboard() {
   // are said out loud here rather than left to be discovered.
   const warnings = [
     s.deployHook === 'off' ? 'The deploy hook is not set, so Publish saves your changes but the public site will not update until someone rebuilds it. Ask your developer to run <code>scripts/set-deploy-hook.sh</code>.' : '',
+    s.mail === 'off' ? 'Contact-form messages are not being emailed to you. They are still saved and listed under Messages, so nothing is lost \u2014 this only affects whether you get a notification.' : '',
     s.turnstile === 'off' ? 'Spam protection (Turnstile) is not switched on. The comment, contact and newsletter forms still work and nothing is published without your approval, but expect more junk in the review queues.' : '',
   ].filter(Boolean);
 
@@ -613,6 +614,15 @@ async function renderMessages({ params }) {
       Sent from the Contact page. Every message is stored here whether or not the
       mail provider is configured, so nothing is lost.
     </p>
+    <div class="postbox" style="margin:14px 0">
+      <div class="inside" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <span>Email forwarding: <strong>${state.summary?.mail === 'on' ? 'on' : 'off'}</strong></span>
+        ${state.summary?.mail === 'on'
+          ? '<button class="button button-small" id="mail-test">Send test email</button>'
+          : '<span class="muted">Messages are still saved here; they are just not emailed to you.</span>'}
+        <span class="muted" id="mail-test-result"></span>
+      </div>
+    </div>
     <ul class="subsubsub">${['new', 'read', 'archived'].map(tab).join('')}</ul>
     <table class="wp-list-table">
       <thead><tr>
@@ -622,6 +632,25 @@ async function renderMessages({ params }) {
       <tbody>${messages.length ? messages.map(messageRow).join('')
         : `<tr><td colspan="4">No ${esc(status)} messages.</td></tr>`}</tbody>
     </table>`;
+
+  const testButton = $('#mail-test');
+  if (testButton) {
+    testButton.addEventListener('click', async () => {
+      const out = $('#mail-test-result');
+      testButton.disabled = true;
+      out.textContent = 'Sending\u2026';
+      try {
+        const res = await api('/mail-test', { method: 'POST' });
+        out.textContent = `Sent to ${res.to}. Check that inbox.`;
+      } catch (err) {
+        // Brevo's own wording, which is the useful part: an unverified
+        // sender address fails here and says so.
+        out.innerHTML = `<strong style="color:#b32d2e">${esc(err.message)}</strong>`;
+      } finally {
+        testButton.disabled = false;
+      }
+    });
+  }
 
   for (const button of document.querySelectorAll('[data-message-action]')) {
     button.addEventListener('click', async () => {
