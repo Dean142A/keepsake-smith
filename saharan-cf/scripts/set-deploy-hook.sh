@@ -19,11 +19,18 @@ cd "$(dirname "$0")/.."
 CHECK_ONLY=0
 [ "${1:-}" = "--check" ] && { CHECK_ONLY=1; shift; }
 
-if [ -t 0 ]; then
-  command -v pbpaste >/dev/null || { echo "No clipboard tool; pipe the URL in instead." >&2; exit 1; }
+# Read stdin only when it is really carrying something -- a pipe or a file
+# redirect. `[ -t 0 ]` alone is not enough in either direction: run from a
+# tool or a cron job, stdin is neither a terminal nor a pipe, and `cat` sits
+# there forever waiting for an EOF that never comes.
+if [ -p /dev/stdin ] || [ -f /dev/stdin ]; then
+  VALUE="$(cat)"; SOURCE="stdin"
+elif command -v pbpaste >/dev/null; then
   VALUE="$(pbpaste)"; SOURCE="clipboard"
 else
-  VALUE="$(cat)"; SOURCE="stdin"
+  echo "No clipboard tool here; pipe the URL in instead:" >&2
+  echo "  scripts/set-deploy-hook.sh < hook.txt" >&2
+  exit 1
 fi
 
 # Strip every kind of whitespace, including the newline a copy often carries.
@@ -37,8 +44,11 @@ let v = ""; process.stdin.on("data", (c) => (v += c)).on("end", () => {
   v = v.trim();
   let u;
   try { u = new URL(v); } catch { return say("unparseable", `${v.length} characters, not a URL`); }
-  // Mask anything that could be the secret half before printing.
-  const mask = (s) => s.replace(/[0-9a-zA-Z_-]{12,}/g, "<id>");
+  // Mask anything that could be the secret half before printing. Path words
+  // are spelled out: masking "deploy_hooks" too made the one line that is
+  // supposed to tell you what you copied say nothing useful.
+  const KNOWN = /^(deploy_hooks|deploy_hook|webhooks|accounts|workers|services|client|builds|scripts|pages|production)$/;
+  const mask = (s) => s.replace(/[0-9a-zA-Z_-]{12,}/g, (w) => (KNOWN.test(w) ? w : "<id>"));
   const where = `${u.protocol}//${u.hostname}${mask(u.pathname)}${mask(u.search)}`;
   if (u.protocol !== "https:") return say("bad-scheme", where);
   if (u.hostname !== "api.cloudflare.com") return say("wrong-host", where);

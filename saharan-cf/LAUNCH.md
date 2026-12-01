@@ -18,15 +18,16 @@ D1 holds 57 published posts and pages, 409 media rows, 180 terms, 13 users and
 
 ## What is still yours to do
 
-0. ~~Workers Builds~~ — **working as of 1 December, 07:59 UTC.** Push to
-   `main`, a build runs, and its output is live about 45 seconds later.
+The publishing pipeline is **done and proven end to end**: Publish in the
+admin fires the hook, Workers Builds builds, and readers see it within about
+half a minute. A push to `main` does the same. What is left is optional.
 
-1. **The deploy hook** (step 4). The stored `DEPLOY_HOOK_URL` is not a URL —
-   a paste into `wrangler secret put`'s masked prompt arrived truncated, 15
-   characters of about 90. Copy it again from **Settings → Builds → Deploy
-   Hooks** and run `scripts/set-deploy-hook.sh`, which checks the shape before
-   storing anything. Until then Publish saves normally and the dashboard says
-   the site will not update by itself.
+1. ~~**The deploy hook.**~~ Set and proven on 1 December: a POST to it queued
+   a build at 08:08:01 and the new output was live at 08:08:27, 26 seconds
+   later. The earlier failures were a clipboard that never held the hook —
+   once it held a link to one of the site's own posts — not a truncating
+   prompt, which is what I first blamed. `scripts/set-deploy-hook.sh --check`
+   now says what is on the clipboard without storing it.
 2. ~~**Workers Builds has never produced a deployment.**~~ Root cause found:
    the **Cloudflare Workers and Pages GitHub App was never installed** on the
    account. The Builds page showed a repository, but the GitHub half of the
