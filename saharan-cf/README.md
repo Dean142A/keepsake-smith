@@ -313,6 +313,18 @@ runs in the Worker against D1, and the generator never queries it. Replaying it
 through `node:sqlite` also means it does not matter whether the build image
 ships the `sqlite3` binary.
 
+### Telling whether the build actually ran
+
+Every build writes `/build-info.json` — when it ran, and the `content_version`
+it was built from. The admin dashboard reads it through the `ASSETS` binding
+and compares it against the current version in D1, so the Publishing panel
+says either "Up to date" or "The live site is behind, last built N hours ago".
+
+This exists because the failure it catches is invisible otherwise. A deploy
+hook pointed at a Workers Builds project that is not connected to the
+repository answers 200 and starts nothing: the admin says "rebuilding", and
+the site never changes. That is exactly the state this project has been in.
+
 ### Verified
 
 Building from the export reproduces the previous build byte for byte: deploying

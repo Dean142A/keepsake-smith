@@ -146,12 +146,31 @@ async function renderDashboard() {
     <div class="postbox" style="margin-top:20px">
       <div class="postbox-header"><h2>Publishing</h2></div>
       <div class="inside">
-        <p class="muted">Publishing a post rebuilds the site and the new version goes live in a minute or two.
-        ${s.queuedRebuilds ? `<strong>${s.queuedRebuilds}</strong> page(s) changed since the last rebuild.` : 'Everything is published.'}</p>
+        <p class="muted">Publishing a post rebuilds the site and the new version goes live in a minute or two.</p>
+        <p>${liveState(s)}</p>
         <button class="button" id="deploy-now">Rebuild the site now</button>
       </div>
     </div>`;
   $('#deploy-now').addEventListener('click', deployNow);
+}
+
+/**
+ * What readers are being served, against what the database holds. Worth its
+ * own line: a deploy hook pointed at a build project that is not connected
+ * answers 200 and changes nothing, so "Rebuilding..." on its own proves
+ * nothing. If this line stops moving, the build is not running.
+ */
+function liveState(s) {
+  if (!s.lastBuiltAt) return 'The live site has no build stamp yet — it predates this check.';
+  const when = new Date(s.lastBuiltAt);
+  const mins = Math.max(0, Math.round((Date.now() - when.getTime()) / 60000));
+  const ago = mins < 60 ? `${mins} minute${mins === 1 ? '' : 's'} ago`
+    : mins < 2880 ? `${Math.round(mins / 60)} hour${Math.round(mins / 60) === 1 ? '' : 's'} ago`
+    : `${Math.round(mins / 1440)} days ago`;
+  if (s.liveIsCurrent) return `<strong>Up to date.</strong> The live site was built ${esc(ago)} and matches your latest change.`;
+  const n = s.queuedRebuilds;
+  return `<strong>The live site is behind.</strong> It was last built ${esc(ago)}, before your most recent change`
+    + `${n ? ` — ${n} ${n === 1 ? 'page is' : 'pages are'} waiting` : ''}.`;
 }
 
 const card = (label, value, sub, href) => `

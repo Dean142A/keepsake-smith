@@ -182,7 +182,14 @@ if (stalePathsOnly) {
 const db = createSchema(outPath);
 db.exec('PRAGMA foreign_keys = OFF;');
 
-insertAll(db, 'settings', Object.entries(data.settings || {}).map(([key, value]) => ({ key, value })));
+// The version goes into the snapshot so the generator can stamp it on
+// build-info.json; the admin compares that against the live content version
+// to say whether what readers see is current. The export's settings
+// allow-list deliberately leaves it out, so it is added here.
+insertAll(db, 'settings', [
+  ...Object.entries(data.settings || {}).map(([key, value]) => ({ key, value })),
+  { key: 'content_version', value: String(data.version ?? '') },
+]);
 insertAll(db, 'users', data.users);
 insertAll(db, 'media', data.media);
 insertAll(db, 'terms', data.terms);

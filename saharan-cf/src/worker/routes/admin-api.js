@@ -6,7 +6,7 @@
 import { json, bad, sameOrigin } from '../lib/respond.js';
 import { currentUser, createSession, destroySession, sessionCookie, clearCookie, verifyPassword, can } from '../lib/auth.js';
 import { queueRebuild, triggerDeploy } from '../lib/deploy.js';
-import { bumpContentVersion } from './export.js';
+import { bumpContentVersion, contentVersion } from './export.js';
 import { turnstileConfigured } from '../lib/turnstile.js';
 
 const nowIso = () => new Date().toISOString();
@@ -67,6 +67,8 @@ async function route(request, env, ctx, path) {
     const queued = await env.DB.prepare('SELECT count(*) n FROM rebuild_queue WHERE done_at IS NULL').first();
     const messages = await env.DB.prepare("SELECT count(*) n FROM contact_messages WHERE status = 'new'").first();
     const subs = await env.DB.prepare("SELECT count(*) n FROM subscribers WHERE status = 'active'").first();
+    const live = await liveBuild(env, url);
+    const current = await contentVersion(env);
     return json({
       posts: posts?.n ?? 0, published: posts?.pub ?? 0, drafts: posts?.draft ?? 0,
       pendingComments: pending?.n ?? 0, media: media?.n ?? 0, users: users?.n ?? 0,
@@ -76,6 +78,14 @@ async function route(request, env, ctx, path) {
       // only by the honeypot and the per-IP limit, and the owner should know.
       turnstile: turnstileConfigured(env) ? 'on' : 'off',
       deployHook: describeHook(env.DEPLOY_HOOK_URL).looksLikeWorkersHook ? 'on' : 'off',
+      // What readers are actually being served, against what the database
+      // holds. A hook that fires into a disconnected build project reports
+      // success and changes nothing, so "it said it was rebuilding" is not
+      // evidence of anything; this is.
+      lastBuiltAt: live?.builtAt ?? null,
+      liveContentVersion: live?.contentVersion ?? null,
+      contentVersion: current,
+      liveIsCurrent: !!live && live.contentVersion === current,
     });
   }
 
@@ -341,6 +351,21 @@ async function route(request, env, ctx, path) {
   }
 
   return bad('Not found', 404);
+}
+
+/**
+ * Read the build stamp out of the deployed static site. Served by Static
+ * Assets from the same deployment the reader gets, so it says what is live
+ * rather than what the database thinks should be.
+ */
+async function liveBuild(env, url) {
+  try {
+    const res = await env.ASSETS.fetch(new Request(new URL('/build-info.json', url)));
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;   // older deployment, built before this file existed
+  }
 }
 
 /**

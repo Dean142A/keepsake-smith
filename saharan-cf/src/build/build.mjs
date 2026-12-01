@@ -228,6 +228,17 @@ write('/404.html', page({ canonicalPath: '/404.html', title: 'Page not found', b
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((u) => `  <url><loc>${SITE_URL}${u.loc}</loc>${u.last ? `<lastmod>${String(u.last).slice(0, 10)}</lastmod>` : ''}<priority>${u.pri}</priority></url>`).join('\n')}
 </urlset>`);
+  // What the admin reads to tell the owner whether readers are seeing the
+  // current content. Without it, a deploy hook firing into a disconnected
+  // Workers Builds project looks exactly like one that works: the admin says
+  // "rebuilding", and nothing ever changes.
+  writeFileSync(join(OUT, 'build-info.json'), JSON.stringify({
+    builtAt: new Date().toISOString(),
+    contentVersion: S.content_version ?? null,
+    pages: written,
+  }, null, 2) + '\n');
+  written++;
+
   // /api/ is disallowed because the content export lives there: it serves only
   // what is already on the site, but a crawler indexing a 700 KB JSON copy of
   // every article would be duplicate content and wasted D1 reads.
