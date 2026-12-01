@@ -1,19 +1,55 @@
 # Launch checklist
 
-Current state, 30 November 2026:
+**The site is live at https://www.saharanstyles.com.** Current state,
+1 December 2026:
 
 | | |
 |---|---|
 | Cloudflare account | `Deanogudejoker909@gmail.com's Account` |
-| D1 `saharanstyles` | **created and seeded** — `29f9ba1f-2b7f-4c3d-a913-4326fdda86e6` |
-| R2 `saharanstyles-media` | **blocked** — R2 is not enabled on the account |
-| Worker | not deployed (needs the R2 bucket to exist) |
-| DNS | unchanged; apex and www still return 526 |
+| D1 `saharanstyles` | created and seeded — `29f9ba1f-2b7f-4c3d-a913-4326fdda86e6` |
+| R2 `saharanstyles-media` | created, 1115 objects, verified complete |
+| Worker | deployed, serving both hostnames by zone route |
+| DNS | untouched — the routes run the Worker before the dead origin is reached |
+| Turnstile | widget created, both halves configured, forms gated |
+| Admin | `/login-access/`; `/admin`, `/wp-admin` and `/wp-login.php` all 404 |
 
 D1 holds 57 published posts and pages, 409 media rows, 180 terms, 13 users and
-314 redirects, and FTS5 search was verified against the remote database.
+314 redirects. FTS5 search was verified against the remote database.
+
+## What is still yours to do
+
+1. **The deploy hook** (step 4). The stored `DEPLOY_HOOK_URL` is not a URL —
+   a paste into `wrangler secret put`'s masked prompt arrived truncated, 15
+   characters of about 90. Copy it again from **Settings → Builds → Deploy
+   Hooks** and run `scripts/set-deploy-hook.sh`, which checks the shape before
+   storing anything. Until then Publish saves normally and the dashboard says
+   the site will not update by itself.
+2. **Workers Builds has never produced a deployment.** Every deployment so far
+   says "Unknown (deployment)", which means a hand `wrangler deploy`. Pushes to
+   `main` are not triggering a build, so the connection or the build config
+   needs a look in the dashboard. Nothing is blocked on it:
+   `npm run publish:site` does the same two steps from any machine.
+3. **`RESEND_API_KEY`**, if you want contact-form messages forwarded as email.
+   They are stored and shown in the admin's Messages screen either way, so
+   nothing is lost without it.
+4. **Author portraits.** The Users screen takes them; none have been uploaded.
+5. **Ten posts have images that were already broken on the WordPress site.**
+   `npm run check:media` lists them. The files are missing from the uploads
+   directory too, so they need replacing, not re-uploading.
+
+One thing could not be checked from here: a form submission that actually
+solves the Turnstile challenge. Completing a bot-detection challenge is not
+something I will do. Everything either side of it is verified — the widget
+renders on all three forms, a submission with no token is refused with 403,
+the honeypot silently drops a filled decoy, and the per-IP rate limit trips at
+three in ten minutes.
 
 ---
+
+---
+
+*Steps 1, 2, 5, 6 and 7 below are done. They are kept as the record of how the
+account was set up, and as what to repeat if any of it has to be rebuilt.*
 
 ## 1. Enable R2 (yours to do, one time)
 
@@ -183,17 +219,21 @@ Before touching DNS:
 - [ ] A few redirects: `/wp-admin/`, `/?p=984`, `/?s=fashion`, `/wp-sitemap.xml`
 - [ ] 404 page on a made-up URL
 
-## 7. DNS cutover
+## 7. DNS cutover — not what happened
 
-**Do this only once step 6 passes.** It is the step that moves real visitors.
+This step was planned as custom domains and was **not used**. Attaching one
+was refused with code 100117 ("already has externally managed DNS records"):
+both hostnames have proxied records pointing at the dead WordPress origin, and
+a custom domain would have meant deleting them first.
+
+Zone routes in `wrangler.toml` do the job with **no DNS change at all**.
+Cloudflare matches the route at the edge and runs the Worker before the
+request is ever proxied to the origin, so the dead origin is simply never
+reached. Rolling back is removing the route; the DNS is untouched throughout.
 
 ```bash
-npx wrangler deploy --env production
+npx wrangler deploy
 ```
-
-That attaches `www.saharanstyles.com` and `saharanstyles.com` as custom
-domains and updates the DNS records in the zone. The Worker redirects the apex
-to `www` with a 301.
 
 Two things make this lower-risk than a normal cutover: both hostnames
 currently return **526** with a dead origin, so there is no working site to
