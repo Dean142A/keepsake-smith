@@ -68,8 +68,16 @@ export async function triggerDeploy(env) {
   if (!/^https:$/.test(target.protocol)) {
     return { ok: false, reason: `DEPLOY_HOOK_URL must be https, got "${target.protocol}"` };
   }
-  if (target.hostname === new URL(env.SITE_URL || 'https://example.com').hostname) {
-    return { ok: false, reason: 'DEPLOY_HOOK_URL points at this site, not at Cloudflare. Re-copy it from Settings -> Builds.' };
+  // Only ever Cloudflare. A copy that did not take leaves whatever was on the
+  // clipboard before -- which, the first time this was set, was a link to one
+  // of the site's own posts. Firing a POST at an arbitrary host because a
+  // paste went wrong is not a thing this should be able to do.
+  if (target.hostname !== 'api.cloudflare.com') {
+    return {
+      ok: false,
+      reason: `DEPLOY_HOOK_URL points at ${target.hostname}, not at Cloudflare. `
+        + 'Re-copy it from Settings -> Builds and run scripts/set-deploy-hook.sh.',
+    };
   }
 
   try {
