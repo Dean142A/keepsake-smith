@@ -11,13 +11,51 @@ import { handleSearch } from './routes/search.js';
 import { listComments, createComment } from './routes/comments.js';
 import { handleAdminApi } from './routes/admin-api.js';
 import { handleContact } from './routes/contact.js';
-import { handleExport } from './routes/export.js';
+import { handleExport, bumpContentVersion } from './routes/export.js';
+import { handlePreview } from './routes/preview.js';
+import { queueRebuild, triggerDeploy } from './lib/deploy.js';
 import { currentUser } from './lib/auth.js';
 
 const CANONICAL_HOST = 'www.saharanstyles.com';
 const ADMIN_PATH = '/login-access';
 
 export default {
+  /**
+   * Cron. Publishes anything whose scheduled time has come.
+   *
+   * A static site cannot publish itself at a given minute -- the page does
+   * not exist until a build writes it -- so scheduling needs something that
+   * wakes up. This flips due posts and fires one build for the batch, rather
+   * than one per post.
+   *
+   * Every quarter hour, so a scheduled post is live within fifteen minutes of
+   * its time. Cron triggers are free; a tighter schedule would only burn
+   * invocations to shave minutes off something an editor set days ahead.
+   */
+  async scheduled(event, env, ctx) {
+    const { results } = await env.DB.prepare(
+      `SELECT id, slug, title, publish_at FROM posts
+        WHERE publish_at IS NOT NULL AND publish_at <= ? AND status <> 'trash'`,
+    ).bind(new Date().toISOString()).all();
+
+    if (!results || !results.length) return;
+
+    for (const post of results) {
+      await env.DB.prepare(
+        `UPDATE posts SET status = 'publish', published_at = COALESCE(published_at, publish_at),
+                publish_at = NULL, updated_at = ? WHERE id = ?`,
+      ).bind(new Date().toISOString(), post.id).run();
+      await queueRebuild(env, post, { status: 'publish' });
+      console.log('scheduled publish', post.id, post.slug);
+    }
+
+    // The export's cache key has to move, or the build would read the old
+    // content and publish nothing new.
+    await bumpContentVersion(env);
+    const deploy = await triggerDeploy(env);
+    console.log(`published ${results.length} scheduled post(s); build ${deploy.ok ? 'started' : 'not started: ' + deploy.reason}`);
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
@@ -52,6 +90,10 @@ export default {
       if (pathname === '/api/contact' && request.method === 'POST') {
         return await handleContact(request, env);
       }
+
+      // Draft preview, rendered from D1 with the build's own templates.
+      const preview = pathname.match(/^\/preview\/(\d+)\/?$/);
+      if (preview) return await handlePreview(request, env, Number(preview[1]));
 
       // ---------------------------------------------------- admin
       if (pathname.startsWith('/api/admin/')) {

@@ -263,6 +263,48 @@ Uploads go straight to R2. SVG is deliberately rejected on upload — the
 migrated library holds 23 from Elementor, but accepting new ones means
 accepting active content; existing SVGs are served with a sandboxing CSP.
 
+## What the admin can do
+
+Shaped on WordPress, because the brief was that the client should not have to
+relearn anything.
+
+| | |
+|---|---|
+| **Editing** | Visual and Text tabs, media library, featured image, excerpt, SEO fields, permalink |
+| **Publishing** | Draft / pending / publish / private, an editable publish date, and scheduling |
+| **Revisions** | The last 20 saves per post, restorable |
+| **Preview** | Drafts render on demand from the database, using the build's own templates |
+| **Lists** | Search, bulk actions, status tabs with counts, Trash |
+| **People** | Add and delete contributors, reassign a post's author, change your own password |
+| **Settings** | Title, tagline, posts per page, admin email, sender, title template, menu |
+
+### Scheduling
+
+A post with a future *Publish at* parks as a draft; a cron trigger every
+fifteen minutes publishes anything due and fires one build for the batch.
+
+A static site has no page until a build writes it, so a schedule needs a
+clock — that is the whole reason for the cron. The column is `publish_at`
+rather than WordPress's `future` status: `status` carries a CHECK constraint,
+SQLite cannot alter one, and adding a value would mean rebuilding a live
+table along with its foreign keys and FTS triggers.
+
+### Preview
+
+`/preview/<id>` renders an unpublished post from D1 through
+`src/build/templates.mjs` — the same module the build uses, which works
+because it imports nothing and so runs under both Node and Workers. What an
+editor checks is what readers will get.
+
+Signed-in only, `noindex`, and the session is checked before the post is
+looked up, so it cannot be used to find out which ids exist.
+
+### The navigation menu
+
+Editable in Settings as `Label = /path/` lines. Blank falls back to the four
+sections in the design. It used to be a literal in `build.mjs`, so adding a
+section meant a code change and a developer.
+
 ## Adding people
 
 **Users → Add New** creates a contributor: name, username, email, byline and

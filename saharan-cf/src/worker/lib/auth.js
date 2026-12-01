@@ -130,6 +130,17 @@ export async function currentUser(env, request) {
   return row;
 }
 
+/**
+ * The row id of the session making this request.
+ *
+ * Needed when signing someone out of everywhere *except* here -- changing
+ * your own password should not log you out of the tab you changed it in.
+ */
+export async function currentSessionId(env, request) {
+  const token = readCookie(request, 'sid');
+  return token ? sha256Hex(token) : null;
+}
+
 export async function destroySession(env, request) {
   const token = readCookie(request, 'sid');
   if (!token) return;

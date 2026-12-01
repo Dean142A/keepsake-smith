@@ -19,6 +19,12 @@ routes = [
   { pattern = "saharanstyles.com/*", zone_name = "saharanstyles.com" },
 ]
 
+# Scheduled publishing. The cron handler in src/worker/index.js flips posts
+# whose publish_at has passed and fires one build for the batch. A static
+# site has no page until a build writes it, so a schedule needs a clock.
+[triggers]
+crons = ["*/15 * * * *"]
+
 # The built static site. Workers Static Assets serves these directly and only
 # falls through to the Worker for the dynamic routes below.
 [assets]
@@ -30,7 +36,7 @@ binding = "ASSETS"
 # query string (/?p=123, /?s=term) and asset matching ignores query strings,
 # so the Worker would never see them. One invocation per homepage hit is well
 # inside the Free plan's 100k/day.
-run_worker_first = ["/", "/api/*", "/admin/*", "/media/*", "/feed", "/feed/"]
+run_worker_first = ["/", "/api/*", "/admin/*", "/media/*", "/feed", "/feed/", "/preview/*"]
 # "none" lets an asset miss fall through to the Worker, which is how old
 # WordPress URLs get redirected instead of 404ing.
 not_found_handling = "none"

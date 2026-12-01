@@ -28,6 +28,8 @@ const PUBLIC_SETTINGS = new Set([
   'site_title', 'site_description', 'site_url', 'posts_per_page', 'front_page_id',
   'date_format', 'timezone', 'seo_title_template', 'seo_archive_title_template',
   'media_prefix', 'comments_default_status',
+  // The masthead menu. Public by definition -- it is on every page.
+  'nav_items',
 ]);
 
 export async function contentVersion(env) {

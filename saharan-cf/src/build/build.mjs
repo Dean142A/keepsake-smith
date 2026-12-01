@@ -94,7 +94,14 @@ for (const p of [...posts, ...pages]) {
 const frontId = Number(S.front_page_id || 0);
 const contentPages = pages.filter((p) => p.id !== frontId);
 
-const navItems = [
+/**
+ * The masthead menu.
+ *
+ * Editable from Settings as "Label = /path/" lines, because adding a section
+ * used to mean editing this file. Blank falls back to the four sections the
+ * design shows, skipping any that have no published posts.
+ */
+const navItems = parseNav(S.nav_items) || [
   { href: '/', label: 'All Stories' },
   ...['culture', 'fashion', 'history', 'travel']
     .map((s) => categories.find((c) => c.slug === s))
@@ -102,6 +109,21 @@ const navItems = [
     .map((c) => ({ href: T.termUrl(c), label: c.name })),
   { href: '/all/', label: 'More' },
 ];
+
+function parseNav(raw) {
+  const items = String(raw || '').split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const at = line.indexOf('=');
+      if (at < 0) return null;
+      const label = line.slice(0, at).trim();
+      const href = line.slice(at + 1).trim();
+      return label && href.startsWith('/') ? { href, label } : null;
+    })
+    .filter(Boolean);
+  return items.length ? items : null;
+}
 
 const chrome = (current) => ({
   ticker: T.ticker(posts.slice(0, 6)),

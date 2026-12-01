@@ -72,6 +72,24 @@ function toast(message, kind = 'success') {
   setTimeout(() => el.remove(), 5000);
 }
 
+/** ISO -> the value a datetime-local input wants, in the reader's own zone. */
+function toLocalInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** The inverse, for sending back. An empty box means "clear it". */
+const fromLocalInput = (value) => (value ? new Date(value).toISOString() : null);
+
+const fmtDateTime = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+};
+
 const fmtDate = (iso) => {
   if (!iso) return '—';
   const d = new Date(String(iso).replace(' ', 'T'));
@@ -136,6 +154,7 @@ const routes = {
   subscribers: renderSubscribers,
   terms: renderTerms,
   users: renderUsers,
+  settings: renderSettings,
   edit: renderEditor,
 };
 
@@ -239,8 +258,10 @@ async function deployNow(e) {
 async function renderPosts({ params }, type = 'post') {
   const status = params.get('status') || 'all';
   const page = Number(params.get('page')) || 1;
-  const data = await api(`/posts?type=${type}&status=${status}&page=${page}`);
+  const q = params.get('q') || '';
+  const data = await api(`/posts?type=${type}&status=${status}&page=${page}&q=${encodeURIComponent(q)}`);
   const label = type === 'page' ? 'Pages' : 'Posts';
+  const route = type === 'page' ? 'pages' : 'posts';
 
   $('#screen').innerHTML = `
     <div class="page-head">
@@ -259,12 +280,30 @@ async function renderPosts({ params }, type = 'post') {
           return `<li><a href="${href}" class="${s === status ? 'current' : ''}">${s === 'all' ? 'All' : esc(s)} <span class="muted">(${n})</span></a></li>`;
         }).join('')}
     </ul>
+    <div class="tablenav">
+      <div>
+        <select id="bulk-action">
+          <option value="">Bulk actions</option>
+          ${status === 'trash'
+            ? '<option value="restore">Restore</option><option value="purge">Delete permanently</option>'
+            : '<option value="trash">Move to Trash</option>'}
+        </select>
+        <button class="button button-small" id="bulk-apply">Apply</button>
+      </div>
+      <form id="post-search">
+        <input type="search" name="q" value="${esc(q)}" placeholder="Search ${label.toLowerCase()}" aria-label="Search ${label.toLowerCase()}">
+        <button class="button button-small" type="submit">Search</button>
+        ${q ? `<a class="button button-small" href="#/${route}?status=${status}">Clear</a>` : ''}
+      </form>
+    </div>
     <table class="wp-list-table">
       <thead><tr>
+        <th style="width:28px"><input type="checkbox" id="check-all" aria-label="Select all"></th>
         <th class="column-title">Title</th><th>Author</th><th>Categories</th><th>Comments</th><th>Date</th>
       </tr></thead>
       <tbody>
-        ${data.posts.length ? data.posts.map(postRow).join('') : '<tr><td colspan="5">Nothing here yet.</td></tr>'}
+        ${data.posts.length ? data.posts.map(postRow).join('')
+          : `<tr><td colspan="6">${q ? `Nothing matches &ldquo;${esc(q)}&rdquo;.` : 'Nothing here yet.'}</td></tr>`}
       </tbody>
     </table>
     ${pager(data, type === 'page' ? 'pages' : 'posts', status)}`;
@@ -275,6 +314,43 @@ async function renderPosts({ params }, type = 'post') {
   });
 
   const noun = type === 'page' ? 'page' : 'post';
+
+  $('#post-search').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const term = new FormData(e.currentTarget).get('q').toString().trim();
+    location.hash = `#/${route}?status=${status}${term ? `&q=${encodeURIComponent(term)}` : ''}`;
+  });
+
+  const checks = () => [...document.querySelectorAll('.post-check')];
+  $('#check-all').addEventListener('change', (e) => {
+    for (const c of checks()) c.checked = e.currentTarget.checked;
+  });
+
+  $('#bulk-apply').addEventListener('click', async () => {
+    const action = $('#bulk-action').value;
+    const ids = checks().filter((c) => c.checked).map((c) => c.value);
+    if (!action) { toast('Choose an action first.', 'error'); return; }
+    if (!ids.length) { toast('Nothing is selected.', 'error'); return; }
+    if (action === 'purge' && !confirm(`Permanently delete ${ids.length} ${noun}(s)? This also deletes their comments and cannot be undone.`)) return;
+
+    // One request per item rather than a bulk endpoint: each of these already
+    // handles its own rebuild and permission checks, and a page holds 25.
+    let done = 0;
+    const failures = [];
+    for (const postId of ids) {
+      try {
+        if (action === 'trash') await api(`/posts/${postId}`, { method: 'DELETE' });
+        else if (action === 'restore') await api(`/posts/${postId}/restore`, { method: 'POST' });
+        else await api(`/posts/${postId}?permanent=1`, { method: 'DELETE' });
+        done++;
+      } catch (err) { failures.push(err.message); }
+    }
+    toast(failures.length ? `${done} done, ${failures.length} failed: ${failures[0]}` : `${done} ${noun}(s) updated.`,
+      failures.length ? 'error' : 'success');
+    router();
+    refreshSummary();
+  });
+
   for (const button of document.querySelectorAll('[data-post-action]')) {
     button.addEventListener('click', async () => {
       const { postAction, postId, postTitle } = button.dataset;
@@ -302,11 +378,13 @@ async function renderPosts({ params }, type = 'post') {
 
 const postRow = (p) => `
   <tr>
+    <td><input type="checkbox" class="post-check" value="${p.id}" aria-label="Select ${esc(p.title)}"></td>
     <td class="column-title">
       ${p.status === 'trash'
         ? `<span class="row-title">${esc(p.title)}</span>`
         : `<a class="row-title" href="#/edit/${p.id}">${esc(p.title)}</a>`}
-      ${p.status !== 'publish' ? ` <span class="post-state">— ${esc(p.status)}</span>` : ''}
+      ${p.publish_at ? ` <span class="post-state">— scheduled for ${esc(fmtDateTime(p.publish_at))}</span>`
+        : p.status !== 'publish' ? ` <span class="post-state">— ${esc(p.status)}</span>` : ''}
       <div class="row-actions">
         ${p.status === 'trash' ? `
           <span><button class="button-link" data-post-action="restore" data-post-id="${p.id}">Restore</button></span>
@@ -336,13 +414,18 @@ const pager = (data, route, status) => data.pages > 1 ? `
 // ---------------------------------------------------------------- editor
 async function renderEditor({ arg }) {
   const id = Number(arg);
-  const [{ post, terms, featured }, allTerms] = await Promise.all([api(`/posts/${id}`), loadTerms()]);
+  const [{ post, terms, featured }, allTerms, people] = await Promise.all([
+    api(`/posts/${id}`), loadTerms(), api('/users').catch(() => ({ users: [] })),
+  ]);
+  const authors = people.users || [];
   const selected = new Set(terms.map((t) => t.id));
 
   $('#screen').innerHTML = `
     <div class="page-head">
       <h1>Edit ${post.type === 'page' ? 'Page' : 'Post'}</h1>
-      <a class="button button-small" href="/${esc(post.slug)}/" target="_blank" rel="noopener">View</a>
+      ${post.status === 'publish' && !post.publish_at
+        ? `<a class="button button-small" href="/${esc(post.slug)}/" target="_blank" rel="noopener">View</a>`
+        : `<a class="button button-small" href="/preview/${post.id}" target="_blank" rel="noopener">Preview</a>`}
     </div>
     <form class="edit-layout" id="editor">
       <div>
@@ -387,6 +470,22 @@ async function renderEditor({ arg }) {
                   `<option value="${s}"${post.status === s ? ' selected' : ''}>${s}</option>`).join('')}
               </select>
             </div>
+            <div class="row"><span>Author</span>
+              <select id="post-author">
+                <option value="">&mdash; none &mdash;</option>
+                ${(authors || []).map((a) =>
+                  `<option value="${a.id}"${post.author_id === a.id ? ' selected' : ''}>${esc(a.display_name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="row"><span>Published</span>
+              <input type="datetime-local" id="post-date" value="${esc(toLocalInput(post.published_at))}">
+            </div>
+            <div class="row"><span>Publish&nbsp;at</span>
+              <input type="datetime-local" id="post-schedule" value="${esc(toLocalInput(post.publish_at))}">
+            </div>
+            <p class="muted" id="schedule-note" style="margin:-4px 0 0">${post.publish_at
+              ? `Scheduled. It goes live within about 15 minutes of ${esc(fmtDateTime(post.publish_at))}.`
+              : 'Leave blank to publish immediately. A future time here schedules it.'}</p>
             <div class="row"><span>Comments</span>
               <label style="font-weight:400"><input type="checkbox" id="comments-open" ${post.comments_open ? 'checked' : ''}> Allow</label>
             </div>
@@ -396,6 +495,11 @@ async function renderEditor({ arg }) {
             </div>
             <p class="muted" id="save-state"></p>
           </div>
+        </div>
+
+        <div class="postbox">
+          <div class="postbox-header"><h2>Revisions</h2></div>
+          <div class="inside" id="revisions"><p class="muted">Loading&hellip;</p></div>
         </div>
 
         <div class="postbox">
@@ -449,6 +553,7 @@ async function renderEditor({ arg }) {
   // Fills the visual surface, wires paste and the Visual/Text tabs, and
   // restores whichever mode this person last used.
   wireVisualEditor(post.content_html);
+  loadRevisions(id);
 
   for (const button of document.querySelectorAll('[data-tag]')) {
     button.addEventListener('click', () => applyFormat(button.dataset.tag));
@@ -467,6 +572,9 @@ async function renderEditor({ arg }) {
     seo_title: $('#seo-title').value || null,
     seo_description: $('#seo-desc').value || null,
     comments_open: $('#comments-open').checked,
+    author_id: $('#post-author').value ? Number($('#post-author').value) : null,
+    published_at: fromLocalInput($('#post-date').value),
+    publish_at: fromLocalInput($('#post-schedule').value),
     featured_media_id: featuredId,
     status,
     term_ids: [...document.querySelectorAll('.term-list input:checked')].map((i) => Number(i.value)),
@@ -477,7 +585,8 @@ async function renderEditor({ arg }) {
     try {
       const res = await api(`/posts/${id}`, { method: 'PUT', body: JSON.stringify(collect(status)) });
       $('#save-state').textContent = `Saved ${new Date().toLocaleTimeString()}`;
-      if (res.deploy?.ok) toast('Saved. The site is rebuilding; it goes live in a minute or two.');
+      if (res.scheduled) toast(`Saved and scheduled. It goes live within about 15 minutes of ${fmtDateTime(res.publish_at)}.`);
+      else if (res.deploy?.ok) toast('Saved. The site is rebuilding; it goes live in a minute or two.');
       else if (res.deploy && res.deploy.reason !== 'not-requested') toast(`Saved, but no build started: ${res.deploy.reason}`, 'warning');
       else toast('Saved.');
     } catch (err) {
@@ -680,6 +789,47 @@ function applyFormat(tag) {
   wrapSelection(tag);
 }
 
+/**
+ * The last twenty saves, newest first.
+ *
+ * Restoring brings back the words, not the status: pulling up a draft from
+ * last week should not unpublish what is live while you look at it.
+ */
+async function loadRevisions(postId) {
+  const box = $('#revisions');
+  if (!box) return;
+  try {
+    const { revisions, limit } = await api(`/posts/${postId}/revisions`);
+    if (!revisions.length) {
+      box.innerHTML = '<p class="muted">No earlier versions yet. One is kept each time you save.</p>';
+      return;
+    }
+    box.innerHTML = `
+      <ul style="list-style:none;margin:0;padding:0;font-size:13px">
+        ${revisions.map((r) => `
+          <li style="padding:5px 0;border-bottom:1px solid #f0f0f1">
+            <div>${esc(fmtDateTime(r.created_at))}</div>
+            <div class="muted">${esc(r.saved_by_name || 'unknown')} &middot; ${Math.round((r.size || 0) / 100) / 10} kB
+              &middot; <button class="button-link" data-restore="${r.id}">Restore</button></div>
+          </li>`).join('')}
+      </ul>
+      <p class="muted" style="margin-bottom:0">The last ${limit} are kept.</p>`;
+
+    for (const b of box.querySelectorAll('[data-restore]')) {
+      b.addEventListener('click', async () => {
+        if (!confirm('Restore this version?\n\nThe current text is saved as a revision first, so this can be undone.')) return;
+        try {
+          await api(`/posts/${postId}/revisions/${b.dataset.restore}`, { method: 'POST' });
+          toast('Restored.');
+          router();
+        } catch (err) { toast(err.message, 'error'); }
+      });
+    }
+  } catch (err) {
+    box.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+
 function wrapSelection(tag) {
   const ta = $('#post-content');
   const { selectionStart: a, selectionEnd: b, value } = ta;
@@ -768,6 +918,23 @@ async function renderMedia() {
     <div class="media-grid" id="media-grid">${data.media.map(mediaTile).join('')}</div>`;
   wireUploads(() => router());
 
+  // Alt text saves on blur, like the byline field on Users. A separate Save
+  // button per tile would be 400 buttons on this page.
+  for (const input of document.querySelectorAll('[data-media-alt]')) {
+    const save = async () => {
+      if (input.value === input.defaultValue) return;
+      try {
+        await api(`/media/${input.dataset.mediaAlt}`, {
+          method: 'PUT', body: JSON.stringify({ alt: input.value, title: input.value }),
+        });
+        input.defaultValue = input.value;
+        toast('Alt text saved.');
+      } catch (err) { toast(err.message, 'error'); input.value = input.defaultValue; }
+    };
+    input.addEventListener('blur', save);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+  }
+
   for (const button of document.querySelectorAll('[data-media-delete]')) {
     button.addEventListener('click', async () => {
       const { mediaDelete: id, mediaName: name } = button.dataset;
@@ -802,6 +969,8 @@ const mediaTile = (m) => `
       ? `<img src="/media/${esc(m.r2_key)}" alt="${esc(m.alt || '')}" loading="lazy">`
       : `<div style="display:grid;place-items:center;height:100%">${esc(m.mime_type)}</div>`}</div>
     <figcaption class="media-name">${esc(m.filename)}</figcaption>
+    <input class="media-alt" data-media-alt="${m.id}" type="text" value="${esc(m.alt || '')}"
+           placeholder="Alt text" aria-label="Alt text for ${esc(m.filename)}">
     <div class="row-actions" style="text-align:center">
       <span class="delete"><button class="button-link" data-media-delete="${m.id}" data-media-name="${esc(m.filename)}">Delete</button></span>
     </div>
@@ -909,6 +1078,42 @@ const commentRow = (c) => `
     <td>${c.post_slug ? `<a href="/${esc(c.post_slug)}/" target="_blank" rel="noopener">${esc(c.post_title || '')}</a>` : '—'}</td>
     <td>${fmtDate(c.created_at)}</td>
   </tr>`;
+
+// ---------------------------------------------------------------- settings
+async function renderSettings() {
+  const { settings, fields } = await api('/settings');
+
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>Settings</h1></div>
+    <p class="muted" style="margin-top:-8px">
+      These are rendered into the pages themselves, so saving rebuilds the site.
+    </p>
+    <div class="postbox"><div class="inside">
+      ${fields.map((f) => `
+        <div class="field">
+          <label for="set-${f.key}">${esc(f.label)}</label>
+          ${f.type === 'textarea'
+            ? `<textarea id="set-${f.key}" rows="${f.key === 'nav_items' ? 6 : 3}">${esc(settings[f.key] || '')}</textarea>`
+            : `<input id="set-${f.key}" type="text" value="${esc(settings[f.key] || '')}">`}
+          ${f.hint ? `<p class="muted" style="margin:3px 0 0">${esc(f.hint)}</p>` : ''}
+        </div>`).join('')}
+      <button class="button button-primary" id="save-settings">Save settings</button>
+      <span class="muted" id="settings-state"></span>
+    </div></div>`;
+
+  $('#save-settings').addEventListener('click', async () => {
+    const payload = Object.fromEntries(fields.map((f) => [f.key, $(`#set-${f.key}`).value]));
+    $('#settings-state').textContent = 'Saving\u2026';
+    try {
+      const res = await api('/settings', { method: 'PUT', body: JSON.stringify(payload) });
+      $('#settings-state').textContent = '';
+      toast(res.deploy?.ok ? 'Saved. The site is rebuilding.' : 'Saved.');
+    } catch (err) {
+      $('#settings-state').textContent = '';
+      toast(err.message, 'error');
+    }
+  });
+}
 
 // ------------------------------------------------------------ subscribers
 async function renderSubscribers() {
@@ -1163,6 +1368,18 @@ async function renderUsers() {
       </tr></thead>
       <tbody>${users.map(userRow).join('')}</tbody>
     </table>
+    <div class="postbox" style="margin-top:18px">
+      <div class="postbox-header"><h2>Your password</h2></div>
+      <div class="inside">
+        <div class="field"><label for="pw-current">Current password</label>
+          <input id="pw-current" type="password" autocomplete="current-password"></div>
+        <div class="field"><label for="pw-next">New password</label>
+          <input id="pw-next" type="password" autocomplete="new-password"></div>
+        <p class="muted">At least 12 characters. Changing it signs you out everywhere except here.</p>
+        <button class="button" id="pw-save">Change my password</button>
+        <span class="muted" id="pw-state"></span>
+      </div>
+    </div>
     <p class="muted">A password can also be set from the command line with
       <code>node scripts/set-password.mjs &lt;username&gt; --remote</code>, which lets
       someone choose their own rather than being given one.</p>`;
@@ -1180,6 +1397,17 @@ async function renderUsers() {
       } catch (err) { toast(err.message, 'error'); }
     });
   }
+  $('#pw-save').addEventListener('click', async () => {
+    const current = $('#pw-current').value;
+    const next = $('#pw-next').value;
+    $('#pw-state').textContent = '';
+    try {
+      await api('/me/password', { method: 'POST', body: JSON.stringify({ current, next }) });
+      $('#pw-current').value = ''; $('#pw-next').value = '';
+      toast('Password changed. Other sessions have been signed out.');
+    } catch (err) { toast(err.message, 'error'); }
+  });
+
   const addButton = $('#add-user');
   if (addButton) {
     const panel = $('#new-user');

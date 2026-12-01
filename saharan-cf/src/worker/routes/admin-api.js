@@ -4,13 +4,76 @@
 // roles the users were migrated with.
 
 import { json, bad, sameOrigin } from '../lib/respond.js';
-import { currentUser, createSession, destroySession, sessionCookie, clearCookie, verifyPassword, hashPassword, generatePassword, can } from '../lib/auth.js';
+import { currentUser, currentSessionId, createSession, destroySession, sessionCookie, clearCookie, verifyPassword, hashPassword, generatePassword, can } from '../lib/auth.js';
 import { queueRebuild, triggerDeploy } from '../lib/deploy.js';
 import { bumpContentVersion, contentVersion } from './export.js';
 import { turnstileConfigured } from '../lib/turnstile.js';
 import { send as sendMail, mailConfigured } from '../lib/mail.js';
 
 const nowIso = () => new Date().toISOString();
+
+/** An ISO timestamp, or null. Anything unparseable is treated as "clear it". */
+function isoOrNull(value) {
+  if (value === null || value === '' || value === undefined) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/**
+ * What the Settings screen may write, and how to check it.
+ *
+ * `settings` is a key-value table shared with machinery -- content_version
+ * lives there, and the newsletter list used to -- so the screen works from
+ * an allow-list rather than offering the table.
+ */
+const EDITABLE_SETTINGS = {
+  site_title: { label: 'Site title', fallback: 'saharanstyles',
+    check: (v) => (String(v).trim() ? null : 'cannot be empty') },
+  site_description: { label: 'Tagline', type: 'textarea',
+    hint: 'Used as the description search engines show.' },
+  posts_per_page: { label: 'Posts per page', fallback: '10',
+    hint: 'How many stories an archive page lists before paginating.',
+    check: (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 50 ? null : 'must be a whole number from 1 to 50') },
+  admin_email: { label: 'Admin email',
+    hint: 'Where contact-form messages are forwarded.',
+    check: (v) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v)) ? null : 'does not look like an email address') },
+  mail_from: { label: 'Send mail as',
+    hint: 'Must be a verified sender in Brevo, or mail is refused.',
+    check: (v) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v)) ? null : 'does not look like an email address') },
+  mail_from_name: { label: 'Sender name' },
+  seo_title_template: { label: 'Title template', fallback: '%title% | %sitename%',
+    hint: 'Uses %title% and %sitename%.' },
+  nav_items: { label: 'Navigation menu', type: 'textarea', fallback: '',
+    hint: 'One per line, as "Label = /path/". Leave blank for the default sections.',
+    check: (v) => {
+      for (const line of String(v).split('\n').map((l) => l.trim()).filter(Boolean)) {
+        if (!/^[^=]+=\s*\/\S*$/.test(line)) return `"${line.slice(0, 40)}" is not "Label = /path/"`;
+      }
+      return null;
+    } },
+};
+
+// Enough history to undo a bad afternoon, not so much that the table outgrows
+// the writing in it -- which is exactly what WordPress's unbounded revisions
+// do to wp_posts.
+const REVISION_LIMIT = 20;
+
+/** Snapshot a post as it was, before it is overwritten. */
+async function saveRevision(env, before, user) {
+  if (!before) return;
+  await env.DB.prepare(
+    `INSERT INTO post_revisions (post_id, title, content_html, excerpt, status, author_id, saved_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    before.id, before.title, before.content_html, before.excerpt ?? null,
+    before.status, before.author_id ?? null, user?.id ?? null, nowIso(),
+  ).run();
+
+  await env.DB.prepare(
+    `DELETE FROM post_revisions WHERE post_id = ? AND id NOT IN (
+       SELECT id FROM post_revisions WHERE post_id = ? ORDER BY id DESC LIMIT ?)`,
+  ).bind(before.id, before.id, REVISION_LIMIT).run();
+}
 const slugify = (s) =>
   String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').replace(/-+/g, '-').slice(0, 90);
@@ -110,6 +173,40 @@ async function route(request, env, ctx, path) {
     }
   }
 
+  const revisionsMatch = path.match(/^\/posts\/(\d+)\/revisions$/);
+  if (revisionsMatch && method === 'GET') {
+    if (!can(user, 'write')) return bad('Not allowed', 403);
+    const { results } = await env.DB.prepare(
+      `SELECT r.id, r.title, r.status, r.created_at, length(r.content_html) AS size,
+              u.display_name AS saved_by_name
+         FROM post_revisions r LEFT JOIN users u ON u.id = r.saved_by
+        WHERE r.post_id = ? ORDER BY r.id DESC`,
+    ).bind(Number(revisionsMatch[1])).all();
+    return json({ revisions: results || [], limit: REVISION_LIMIT });
+  }
+
+  const revisionRestore = path.match(/^\/posts\/(\d+)\/revisions\/(\d+)$/);
+  if (revisionRestore && method === 'POST') {
+    if (!can(user, 'write')) return bad('Not allowed', 403);
+    const postId = Number(revisionRestore[1]);
+    const rev = await env.DB.prepare('SELECT * FROM post_revisions WHERE id = ? AND post_id = ?')
+      .bind(Number(revisionRestore[2]), postId).first();
+    if (!rev) return bad('Not found', 404);
+    const current = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
+    if (!current) return bad('Not found', 404);
+
+    // Restoring is itself a change worth being able to undo.
+    await saveRevision(env, current, user);
+    await env.DB.prepare(
+      'UPDATE posts SET title = ?, content_html = ?, content_text = ?, excerpt = ?, updated_at = ? WHERE id = ?',
+    ).bind(rev.title, rev.content_html, toText(rev.content_html), rev.excerpt, nowIso(), postId).run();
+
+    // Status is deliberately not restored: bringing a post back from an older
+    // draft should not quietly unpublish the live one.
+    const deploy = current.status === 'publish' ? await triggerDeploy(env) : { ok: false, reason: 'not published' };
+    return json({ ok: true, restored: rev.created_at, deploy });
+  }
+
   const restoreMatch = path.match(/^\/posts\/(\d+)\/restore$/);
   if (restoreMatch && method === 'POST') return restorePost(Number(restoreMatch[1]), env, ctx, user);
 
@@ -197,6 +294,63 @@ async function route(request, env, ctx, path) {
     });
     if (!result.ok) return json({ ...result, error: result.reason }, { status: 502 });
     return json({ ok: true, to: to.value, id: result.id || null });
+  }
+
+  // ---------------------------------------------------------------- settings
+  // An allow-list, not the whole table: `settings` also holds
+  // content_version, which the export cache keys on, and nothing good comes
+  // of letting that be typed into by hand.
+  if (path === '/settings' && (method === 'GET' || method === 'PUT')) {
+    if (!can(user, 'manageSettings')) return bad('Not allowed', 403);
+
+    if (method === 'PUT') {
+      const body = await request.json().catch(() => ({}));
+      const writes = [];
+      for (const [key, spec] of Object.entries(EDITABLE_SETTINGS)) {
+        if (body[key] === undefined) continue;
+        const problem = spec.check?.(body[key]);
+        if (problem) return bad(`${spec.label}: ${problem}`);
+        writes.push([key, String(body[key] ?? '')]);
+      }
+      if (!writes.length) return bad('Nothing to change.');
+      const stmt = env.DB.prepare(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      );
+      await env.DB.batch(writes.map(([k, v]) => stmt.bind(k, v)));
+      // Titles, the menu and posts-per-page are all rendered into pages.
+      const deploy = await triggerDeploy(env);
+      return json({ ok: true, changed: writes.map(([k]) => k), deploy });
+    }
+
+    const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
+    const have = Object.fromEntries((results || []).map((r) => [r.key, r.value]));
+    return json({
+      settings: Object.fromEntries(
+        Object.entries(EDITABLE_SETTINGS).map(([k, spec]) => [k, have[k] ?? spec.fallback ?? '']),
+      ),
+      fields: Object.entries(EDITABLE_SETTINGS).map(([k, spec]) => ({ key: k, label: spec.label, hint: spec.hint, type: spec.type || 'text' })),
+    });
+  }
+
+  // ------------------------------------------------------------ own password
+  // Separate from the admin reset: this one needs the current password, so a
+  // walked-away-from session cannot be used to lock the owner out.
+  if (path === '/me/password' && method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const current = String(body.current ?? '');
+    const next = String(body.next ?? '');
+    if (next.length < 12) return bad('Use at least 12 characters.');
+
+    const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+    if (!row?.password_hash) return bad('Your account has no password yet; an administrator sets the first one.', 409);
+    if (!await verifyPassword(current, row.password_hash)) return bad('That is not your current password.', 403);
+
+    await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .bind(await hashPassword(next), user.id).run();
+    // Every other session, but not this one.
+    const keep = await currentSessionId(env, request);
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').bind(user.id, keep ?? '').run();
+    return json({ ok: true });
   }
 
   // ----------------------------------------------------------- subscribers
@@ -545,7 +699,7 @@ async function listPosts(url, env) {
   ).bind(type).all();
 
   const { results } = await env.DB.prepare(
-    `SELECT p.id, p.slug, p.title, p.status, p.published_at, p.updated_at,
+    `SELECT p.id, p.slug, p.title, p.status, p.published_at, p.publish_at, p.updated_at,
             u.display_name AS author_name,
             (SELECT count(*) FROM comments c WHERE c.post_id = p.id AND c.status='pending') AS pending_comments,
             (SELECT group_concat(t.name, ', ') FROM post_terms pt JOIN terms t ON t.id = pt.term_id
@@ -619,23 +773,55 @@ async function updatePost(id, request, env, ctx, user) {
     ? await uniqueSlug(env, slugify(body.slug) || existing.slug, existing.type, id)
     : existing.slug;
 
-  const publishedAt = status === 'publish' ? (existing.published_at || nowIso()) : existing.published_at;
+  // The publish date is the editor's to set: a piece filed late gets its real
+  // date, and an archive import keeps its original one. Only fall back to
+  // "now" when publishing something that has never had a date at all.
+  let publishedAt = body.published_at !== undefined
+    ? (isoOrNull(body.published_at) ?? existing.published_at)
+    : existing.published_at;
+  if (status === 'publish' && !publishedAt) publishedAt = nowIso();
+
+  // Scheduling. A date in the future on something not yet published parks it
+  // as a draft with publish_at set; the cron handler flips it when due. See
+  // the comment in schema/0006 for why this is not a 'future' status.
+  let publishAt = body.publish_at !== undefined ? isoOrNull(body.publish_at) : existing.publish_at;
+  let effectiveStatus = status;
+  if (publishAt && new Date(publishAt) > new Date()) {
+    if (status === 'publish') effectiveStatus = 'draft';   // not yet; the cron will
+  } else if (publishAt) {
+    // A schedule in the past is just a publish date.
+    publishedAt = publishAt;
+    publishAt = null;
+    if (status === 'draft' && body.publish_at !== undefined) effectiveStatus = 'publish';
+  }
+
+  // The author is reassignable by anyone who can publish -- an editor putting
+  // out a freelancer's piece needs the byline to be theirs.
+  let authorId = existing.author_id;
+  if (body.author_id !== undefined && can(user, 'publish')) {
+    const n = Number(body.author_id);
+    const found = n ? await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(n).first() : null;
+    if (body.author_id !== null && !found) return bad('That author does not exist.', 400);
+    authorId = found ? found.id : null;
+  }
+
+  await saveRevision(env, existing, user);
 
   await env.DB.prepare(
     `UPDATE posts SET title = ?, slug = ?, excerpt = ?, content_html = ?, content_text = ?,
-            status = ?, featured_media_id = ?, primary_category_id = ?, comments_open = ?,
-            seo_title = ?, seo_description = ?, published_at = ?, updated_at = ?
+            status = ?, author_id = ?, featured_media_id = ?, primary_category_id = ?, comments_open = ?,
+            seo_title = ?, seo_description = ?, published_at = ?, publish_at = ?, updated_at = ?
       WHERE id = ?`,
   ).bind(
     title, slug,
     String(body.excerpt ?? existing.excerpt ?? '').slice(0, 600),
-    html, toText(html), status,
+    html, toText(html), effectiveStatus, authorId,
     body.featured_media_id ?? existing.featured_media_id,
     body.primary_category_id ?? existing.primary_category_id,
     body.comments_open === undefined ? existing.comments_open : (body.comments_open ? 1 : 0),
     body.seo_title ?? existing.seo_title,
     body.seo_description ?? existing.seo_description,
-    publishedAt, nowIso(), id,
+    publishedAt, publishAt, nowIso(), id,
   ).run();
 
   if (Array.isArray(body.term_ids)) {
@@ -660,13 +846,16 @@ async function updatePost(id, request, env, ctx, user) {
   }
 
   // Queue only the paths this change can affect, then fire the deploy hook.
-  const affected = await queueRebuild(env, { ...existing, slug, status }, body);
+  const affected = await queueRebuild(env, { ...existing, slug, status: effectiveStatus }, body);
   let deploy = { ok: false, reason: 'not-requested' };
-  if (body.deploy !== false && (status === 'publish' || existing.status === 'publish')) {
+  if (body.deploy !== false && (effectiveStatus === 'publish' || existing.status === 'publish')) {
     deploy = await triggerDeploy(env);
   }
 
-  return json({ ok: true, slug, status, rebuild: affected, deploy });
+  return json({
+    ok: true, slug, status: effectiveStatus, published_at: publishedAt, publish_at: publishAt,
+    scheduled: !!publishAt, rebuild: affected, deploy,
+  });
 }
 
 /** Move to the trash. Reversible, and the only thing the Delete link does. */
