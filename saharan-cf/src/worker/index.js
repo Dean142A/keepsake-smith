@@ -174,17 +174,30 @@ async function handleSubscribe(request, env) {
   const form = await request.formData().catch(() => null);
   if (!form) return bad('expected form data');
 
-  const email = String(form.get('email') || '').trim().slice(0, 160);
+  const email = String(form.get('email') || '').trim().slice(0, 160).toLowerCase();
+  // The footer form carries the same hidden field as the others; a bot that
+  // fills every input is told it worked and nothing is stored.
+  if (String(form.get('website') || '').trim()) return json({ message: 'Thanks \u2014 you are on the list.' });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad('Please give a valid email address.');
 
   const turnstile = await verifyTurnstile(env, form.get('cf-turnstile-response'), request);
   if (!turnstile.ok) return bad('Could not verify you are human. Please try again.', 403);
 
-  // Subscribers live in `settings` under a namespaced key until a newsletter
-  // provider is chosen; nothing here sends mail.
-  const key = `subscriber:${email.toLowerCase()}`;
-  await env.DB.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
-    .bind(key, new Date().toISOString()).run();
+  // Per-IP ceiling. With Turnstile configured this is a backstop; without it,
+  // it is the only thing standing between a script and the list.
+  const ip = request.headers.get('cf-connecting-ip') || '';
+  const since = new Date(Date.now() - 10 * 60000).toISOString();
+  const recent = await env.DB.prepare(
+    'SELECT count(*) AS n FROM subscribers WHERE ip = ? AND created_at > ?',
+  ).bind(ip, since).first();
+  if ((recent?.n ?? 0) >= 3) return bad('That is a lot of sign-ups at once. Try again shortly.', 429);
 
-  return json({ message: 'Thanks — you are on the list.' }, { status: 201 });
+  // Nothing here sends mail; the list is exported when a provider is chosen.
+  // Signing up twice is not an error, and must not overwrite the first date.
+  await env.DB.prepare(
+    `INSERT INTO subscribers (email, created_at, ip) VALUES (?, ?, ?)
+     ON CONFLICT(email) DO UPDATE SET status = 'active'`,
+  ).bind(email, new Date().toISOString(), ip).run();
+
+  return json({ message: 'Thanks \u2014 you are on the list.' }, { status: 201 });
 }

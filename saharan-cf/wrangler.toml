@@ -50,7 +50,7 @@ SITE_URL = "https://www.saharanstyles.com"
 MEDIA_PREFIX = "/media"
 # Turnstile's site key is public by design (it ships in the HTML); only the
 # secret half is a wrangler secret. The build reads this to render the widget.
-TURNSTILE_SITE_KEY = ""
+TURNSTILE_SITE_KEY = "0x4AAAAAAGaueEyrAfxhnUzJ"
 
 # Workers Builds configuration lives in the dashboard, not here. A [build]
 # section would make wrangler run the build before every `deploy` AND every
@@ -58,7 +58,12 @@ TURNSTILE_SITE_KEY = ""
 # Build command:  bash scripts/ci-build.sh      (see LAUNCH.md step 4)
 
 # Secrets (set with `wrangler secret put <NAME>`, never committed):
-#   SESSION_SECRET        - signs admin session cookies
-#   TURNSTILE_SECRET_KEY  - comment spam protection
+#   TURNSTILE_SECRET_KEY  - comment/contact/newsletter spam protection
 #   DEPLOY_HOOK_URL       - Workers Builds hook, fired on Publish
+#                           (set it with scripts/set-deploy-hook.sh)
 #   RESEND_API_KEY        - transactional mail for the contact form
+#
+# There is deliberately no session-signing secret. An admin session is an
+# opaque 256-bit random token; only its SHA-256 lives in the sessions table,
+# so a dump of that table cannot be replayed as a login and there is no key
+# whose rotation would be anybody's job.

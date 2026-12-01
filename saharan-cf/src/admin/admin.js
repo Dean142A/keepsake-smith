@@ -91,6 +91,7 @@ const routes = {
   media: renderMedia,
   comments: renderComments,
   messages: renderMessages,
+  subscribers: renderSubscribers,
   terms: renderTerms,
   users: renderUsers,
   edit: renderEditor,
@@ -124,19 +125,28 @@ async function renderDashboard() {
   state.summary = s;
   updateBadge('#pending-count', s.pendingComments);
   updateBadge('#message-count', s.newMessages);
+  // Two things can be unconfigured without anything visibly breaking, so they
+  // are said out loud here rather than left to be discovered.
+  const warnings = [
+    s.deployHook === 'off' ? 'The deploy hook is not set, so Publish saves your changes but the public site will not update until someone rebuilds it. Ask your developer to run <code>scripts/set-deploy-hook.sh</code>.' : '',
+    s.turnstile === 'off' ? 'Spam protection (Turnstile) is not switched on. The comment, contact and newsletter forms still work and nothing is published without your approval, but expect more junk in the review queues.' : '',
+  ].filter(Boolean);
+
   $('#screen').innerHTML = `
     <div class="page-head"><h1>Dashboard</h1></div>
+    ${warnings.map((w) => `<div class="notice notice-warning"><p>${w}</p></div>`).join('')}
     <div class="dashboard-cards">
       ${card('Posts', s.posts, `${s.published} published · ${s.drafts} drafts`, '#/posts')}
       ${card('Comments awaiting review', s.pendingComments, s.pendingComments ? 'Needs your attention' : 'All clear', '#/comments')}
       ${card('Unread messages', s.newMessages, s.newMessages ? 'From the Contact page' : 'Nothing waiting', '#/messages')}
       ${card('Media items', s.media, 'In the library', '#/media')}
+      ${card('Newsletter sign-ups', s.subscribers ?? 0, 'From the footer form', '#/subscribers')}
       ${card('Users', s.users, 'With an account', '#/users')}
     </div>
     <div class="postbox" style="margin-top:20px">
       <div class="postbox-header"><h2>Publishing</h2></div>
       <div class="inside">
-        <p class="muted">Publishing a post rebuilds only that post, its archives and the homepage.
+        <p class="muted">Publishing a post rebuilds the site and the new version goes live in a minute or two.
         ${s.queuedRebuilds ? `<strong>${s.queuedRebuilds}</strong> page(s) changed since the last rebuild.` : 'Everything is published.'}</p>
         <button class="button" id="deploy-now">Rebuild the site now</button>
       </div>
@@ -512,6 +522,63 @@ const commentRow = (c) => `
     </td>
     <td>${c.post_slug ? `<a href="/${esc(c.post_slug)}/" target="_blank" rel="noopener">${esc(c.post_title || '')}</a>` : '—'}</td>
     <td>${fmtDate(c.created_at)}</td>
+  </tr>`;
+
+// ------------------------------------------------------------ subscribers
+async function renderSubscribers() {
+  const { subscribers, counts } = await api('/subscribers');
+  const active = counts.active || 0;
+
+  $('#screen').innerHTML = `
+    <div class="page-head">
+      <h1>Newsletter sign-ups</h1>
+      ${active ? '<a class="button button-small" href="/api/admin/subscribers.csv">Download CSV</a>' : ''}
+    </div>
+    <p class="muted" style="margin-top:-8px">
+      Collected by the form in the site footer. Nothing is emailed from here yet \u2014
+      download the CSV and import it when you pick a newsletter provider.
+    </p>
+    <table class="wp-list-table">
+      <thead><tr>
+        <th class="column-title">Email</th>
+        <th style="width:150px">Signed up</th>
+        <th style="width:120px">Status</th>
+      </tr></thead>
+      <tbody>${subscribers.length ? subscribers.map(subscriberRow).join('')
+        : '<tr><td colspan="3">Nobody has signed up yet.</td></tr>'}</tbody>
+    </table>`;
+
+  for (const button of document.querySelectorAll('[data-sub-action]')) {
+    button.addEventListener('click', async () => {
+      const { subId, subAction } = button.dataset;
+      try {
+        if (subAction === 'delete') {
+          if (!confirm('Remove this address permanently? This cannot be undone.')) return;
+          await api(`/subscribers/${subId}`, { method: 'DELETE' });
+        } else {
+          await api(`/subscribers/${subId}`, { method: 'PUT', body: JSON.stringify({ status: subAction }) });
+        }
+        toast('Updated.');
+        router();
+        refreshSummary();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+}
+
+const subscriberRow = (r) => `
+  <tr>
+    <td class="column-title">
+      <strong><a href="mailto:${esc(r.email)}">${esc(r.email)}</a></strong>
+      <div class="row-actions">
+        ${r.status === 'active'
+          ? `<span><button class="button-link" data-sub-action="unsubscribed" data-sub-id="${r.id}">Unsubscribe</button></span>`
+          : `<span><button class="button-link" data-sub-action="active" data-sub-id="${r.id}">Resubscribe</button></span>`}
+        <span class="delete"><button class="button-link" data-sub-action="delete" data-sub-id="${r.id}">Delete</button></span>
+      </div>
+    </td>
+    <td>${esc(String(r.created_at || '').slice(0, 10))}</td>
+    <td>${esc(r.status)}</td>
   </tr>`;
 
 // ---------------------------------------------------------------- messages

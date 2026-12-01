@@ -85,7 +85,7 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}">` : ''}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/rss+xml" title="${esc(site.title)}" href="/feed/">
 <link rel="stylesheet" href="/styles.css">
-${site.turnstileSiteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
+${(site.turnstileSiteKey || ENV_TURNSTILE_KEY) ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
 ${head}
 </head>
 <body class="${esc(bodyClass)}">
@@ -232,8 +232,34 @@ const contributor = (a) => `
 </a>`;
 
 /** The challenge widget, or nothing when no site key is configured. */
-export const turnstile = (site) =>
-  site?.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${esc(site.turnstileSiteKey)}"></div>` : '';
+// The widget renders only when there is a site key to render it with; with no
+// key the Worker falls back to the honeypot and the per-IP rate limit rather
+// than refusing every submission. See src/worker/lib/turnstile.js.
+//
+// The module-level fallback is here so `newsletter()`, which appears on pages
+// that have no `site` in scope, gets the widget too rather than silently going
+// without. build.mjs sets it once it has resolved the key.
+let ENV_TURNSTILE_KEY = '';
+export const setTurnstileSiteKey = (key) => { ENV_TURNSTILE_KEY = key || ''; };
+
+export const turnstile = (site) => {
+  const key = site?.turnstileSiteKey || ENV_TURNSTILE_KEY;
+  return key ? `<div class="cf-turnstile" data-sitekey="${esc(key)}"></div>` : '';
+};
+
+/**
+ * A field no person ever sees or tabs into, and that scripted submitters fill
+ * because they fill everything. Every form that accepts reader input carries
+ * it; the handlers answer a filled one with a cheerful success message and
+ * store nothing, so a bot gets no signal that it was caught.
+ *
+ * Deliberately not `display:none`: that is the first thing a bot checks.
+ */
+export const honeypot = () => `
+      <div class="hp" aria-hidden="true">
+        <label for="hp-website">Website</label>
+        <input id="hp-website" name="website" type="text" tabindex="-1" autocomplete="off">
+      </div>`;
 
 export const newsletter = () => `
 <section class="newsletter">
@@ -243,6 +269,8 @@ export const newsletter = () => `
     <form method="post" action="/api/subscribe" id="newsletter-form">
       <label class="visually-hidden" for="nl-email">Email address</label>
       <input id="nl-email" name="email" type="email" placeholder="you@example.com" required maxlength="160" autocomplete="email">
+      ${honeypot()}
+      ${turnstile()}
       <button class="btn" type="submit">Subscribe</button>
     </form>
   </div>
@@ -309,6 +337,7 @@ export function postPage({ post, related, navItems, site }) {
       <input name="author_name" placeholder="Name" required maxlength="80" autocomplete="name">
       <input name="author_email" type="email" placeholder="Email (not published)" required maxlength="160" autocomplete="email">
       <textarea name="content" placeholder="Join the conversation" required maxlength="4000"></textarea>
+      ${honeypot()}
       ${turnstile(site)}
       <button class="btn" type="submit">Post comment</button>
       <p class="comment-note">Comments are reviewed before they appear.</p>
@@ -353,6 +382,7 @@ export const contactPage = ({ page, site }) => `
         <label for="c-msg">Write your message</label>
         <textarea id="c-msg" name="message" placeholder="Tell us what you've been waiting to tell us" required maxlength="4000"></textarea>
       </div>
+      ${honeypot()}
       ${turnstile(site)}
       <button class="btn" type="submit">Send message</button>
       <p class="comment-note" style="margin-top:14px">We reply to most messages within a few days.</p>

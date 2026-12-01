@@ -58,24 +58,24 @@ Each prompts for the value directly; nothing is pasted into a file or a shell
 argument.
 
 ```bash
-npx wrangler secret put SESSION_SECRET
-```
-
-```bash
-npx wrangler secret put TURNSTILE_SECRET_KEY
+npx wrangler turnstile widget create "saharanstyles forms" \
+  --domain saharanstyles.com --domain www.saharanstyles.com --mode managed --json
 ```
 
 ```bash
 scripts/set-deploy-hook.sh
 ```
 
-- **SESSION_SECRET** — any long random string.
-- **TURNSTILE_SECRET_KEY** — from Cloudflare dashboard → Turnstile → add a
-  widget for `saharanstyles.com`. It has two halves. The *secret* goes in this
-  secret; the *site* key is public and goes in `wrangler.toml` under
-  `[vars] TURNSTILE_SITE_KEY`, because the build needs it to render the widget.
-  With no site key the widget is omitted and the Worker fails closed, so
-  comments, the newsletter and the contact form all refuse submissions.
+- **No session secret.** An admin session is an opaque 256-bit random token
+  and only its SHA-256 is stored, so there is no signing key to set or rotate.
+- **TURNSTILE_SECRET_KEY** — already done, and done from the CLI rather than
+  the dashboard so neither half of the key pair was ever pasted anywhere. The
+  command above prints both: pipe `.secret` into
+  `npx wrangler secret put TURNSTILE_SECRET_KEY` and put `.sitekey` in
+  `wrangler.toml` under `[vars] TURNSTILE_SITE_KEY` — it is public, it ships in
+  every page, and the build reads it from there.
+  With no secret the forms degrade to the honeypot and the per-IP rate limit
+  rather than refusing every submission, and the dashboard says so.
 - **DEPLOY_HOOK_URL** — created in step 4; until then the admin's Publish
   button saves normally and reports "deploy hook not configured".
   Copy the hook URL, then run `scripts/set-deploy-hook.sh` — it reads the

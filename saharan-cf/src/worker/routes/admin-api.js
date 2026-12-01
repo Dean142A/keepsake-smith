@@ -7,6 +7,7 @@ import { json, bad, sameOrigin } from '../lib/respond.js';
 import { currentUser, createSession, destroySession, sessionCookie, clearCookie, verifyPassword, can } from '../lib/auth.js';
 import { queueRebuild, triggerDeploy } from '../lib/deploy.js';
 import { bumpContentVersion } from './export.js';
+import { turnstileConfigured } from '../lib/turnstile.js';
 
 const nowIso = () => new Date().toISOString();
 const slugify = (s) =>
@@ -65,10 +66,16 @@ async function route(request, env, ctx, path) {
     ]);
     const queued = await env.DB.prepare('SELECT count(*) n FROM rebuild_queue WHERE done_at IS NULL').first();
     const messages = await env.DB.prepare("SELECT count(*) n FROM contact_messages WHERE status = 'new'").first();
+    const subs = await env.DB.prepare("SELECT count(*) n FROM subscribers WHERE status = 'active'").first();
     return json({
       posts: posts?.n ?? 0, published: posts?.pub ?? 0, drafts: posts?.draft ?? 0,
       pendingComments: pending?.n ?? 0, media: media?.n ?? 0, users: users?.n ?? 0,
       queuedRebuilds: queued?.n ?? 0, newMessages: messages?.n ?? 0,
+      subscribers: subs?.n ?? 0,
+      // Shown as a banner: without a key the forms stay open but are defended
+      // only by the honeypot and the per-IP limit, and the owner should know.
+      turnstile: turnstileConfigured(env) ? 'on' : 'off',
+      deployHook: describeHook(env.DEPLOY_HOOK_URL).looksLikeWorkersHook ? 'on' : 'off',
     });
   }
 
@@ -144,6 +151,60 @@ async function route(request, env, ctx, path) {
       const body = await request.json().catch(() => ({}));
       if (!['new', 'read', 'archived'].includes(body.status)) return bad('bad status');
       await env.DB.prepare('UPDATE contact_messages SET status = ? WHERE id = ?').bind(body.status, id).run();
+      return json({ ok: true });
+    }
+  }
+
+  // ----------------------------------------------------------- subscribers
+  // The newsletter has no provider yet, so the list lives here and leaves as a
+  // CSV when one is chosen. Reader addresses, so the same capability as
+  // moderating messages.
+  if (path === '/subscribers' && method === 'GET') {
+    if (!can(user, 'moderate')) return bad('Not allowed', 403);
+    const { results } = await env.DB.prepare(
+      `SELECT id, email, created_at, status FROM subscribers
+        ORDER BY created_at DESC LIMIT 2000`,
+    ).all();
+    const counts = await env.DB.prepare('SELECT status, count(*) AS n FROM subscribers GROUP BY status').all();
+    return json({
+      subscribers: results || [],
+      counts: Object.fromEntries((counts.results || []).map((r) => [r.status, r.n])),
+    });
+  }
+
+  if (path === '/subscribers.csv' && method === 'GET') {
+    if (!can(user, 'moderate')) return bad('Not allowed', 403);
+    const { results } = await env.DB.prepare(
+      `SELECT email, created_at FROM subscribers WHERE status = 'active' ORDER BY created_at`,
+    ).all();
+    // A leading =, +, - or @ in a cell is executed as a formula by Excel and
+    // Sheets. The addresses come from a public form, so they are prefixed.
+    const cell = (v) => {
+      const t = String(v ?? '');
+      return /^[=+\-@]/.test(t) ? `"'${t.replace(/"/g, '""')}"` : `"${t.replace(/"/g, '""')}"`;
+    };
+    const csv = ['email,subscribed_at', ...(results || []).map((r) => `${cell(r.email)},${cell(r.created_at)}`)].join('\r\n');
+    return new Response(csv + '\r\n', {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': `attachment; filename="saharanstyles-subscribers-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+
+  const subMatch = path.match(/^\/subscribers\/(\d+)$/);
+  if (subMatch) {
+    if (!can(user, 'moderate')) return bad('Not allowed', 403);
+    const id = Number(subMatch[1]);
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM subscribers WHERE id = ?').bind(id).run();
+      return json({ ok: true });
+    }
+    if (method === 'PUT') {
+      const body = await request.json().catch(() => ({}));
+      if (!['active', 'unsubscribed'].includes(body.status)) return bad('bad status');
+      await env.DB.prepare('UPDATE subscribers SET status = ? WHERE id = ?').bind(body.status, id).run();
       return json({ ok: true });
     }
   }

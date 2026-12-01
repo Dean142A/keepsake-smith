@@ -3,15 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "export": "scripts/export-mysql.sh",
-    "convert": "node scripts/convert.mjs",
-    "seed:local": "scripts/seed-local.sh",
-    "dev": "wrangler dev --local --var ALLOW_FORMS_WITHOUT_TURNSTILE:true",
-    "deploy": "wrangler deploy --env production",
     "build": "node src/build/build.mjs --clean --out dist",
+    "build:ci": "bash scripts/ci-build.sh",
     "build:incremental": "node src/build/build.mjs --out dist",
-    "verify": "scripts/seed-local.sh && node scripts/verify-media.mjs seeds \"$HOME/Local Sites/saharan/app/public/wp-content/uploads\" /tmp/wpmig/remote-media",
-    "preview": "npm run build && npx http-server dist -p 8099 -c-1"
+    "convert": "node scripts/convert.mjs",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --local --var ALLOW_FORMS_WITHOUT_TURNSTILE:true",
+    "export": "scripts/export-mysql.sh",
+    "preview": "npm run build && npx http-server dist -p 8099 -c-1",
+    "publish:site": "bash scripts/ci-build.sh && wrangler deploy",
+    "seed:local": "scripts/seed-local.sh",
+    "verify": "scripts/seed-local.sh && node scripts/verify-media.mjs seeds \"$HOME/Local Sites/saharan/app/public/wp-content/uploads\" /tmp/wpmig/remote-media"
   },
   "devDependencies": {
     "wrangler": "^4"

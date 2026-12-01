@@ -316,13 +316,32 @@ Secrets, set with `wrangler secret put`:
 
 | Name | Used for |
 |---|---|
-| `SESSION_SECRET` | signs admin session cookies |
-| `TURNSTILE_SECRET_KEY` | comment spam protection |
+| `TURNSTILE_SECRET_KEY` | spam protection on the comment, contact and newsletter forms |
 | `DEPLOY_HOOK_URL` | Workers Builds hook, fired by Publish (use `scripts/set-deploy-hook.sh`) |
 | `RESEND_API_KEY` | contact form mail (Workers cannot send mail directly) |
 
-Turnstile fails closed in production when `TURNSTILE_SECRET_KEY` is absent, and
-opens on localhost so `wrangler dev` stays usable without a real key.
+There is deliberately **no session-signing secret**. An admin session is an
+opaque 256-bit random token and only its SHA-256 is stored, so a dump of the
+sessions table cannot be replayed as a login and there is no key to rotate.
+
+The widget itself was created with `wrangler turnstile widget create`, so both
+halves of the key pair came straight out of the CLI and the secret was piped
+into `wrangler secret put` without ever being displayed. The public half sits
+in `wrangler.toml` under `[vars]`, which is where the build reads it from —
+Workers Builds does not put `[vars]` into the build command's environment.
+
+With `TURNSTILE_SECRET_KEY` set the forms fail closed. With it absent they
+**degrade** rather than close: the honeypot and the per-IP rate limit still
+apply, and the admin dashboard says plainly that spam protection is off. That
+is deliberate — nothing those forms accept is published without a person
+approving it, so an unprotected form means spam in a moderation queue, while a
+closed one means a reader who cannot reach the publication at all.
+
+### Publishing without the dashboard
+
+`npm run publish:site` rebuilds from the live content and deploys. It is the
+same two steps Workers Builds runs, so it is the fallback whenever the deploy
+hook or the repository connection is not working.
 
 ## Local development
 

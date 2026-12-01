@@ -7,7 +7,7 @@
 
 import { open } from './db.mjs';
 import * as T from './templates.mjs';
-import { mkdirSync, writeFileSync, cpSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, cpSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const argv = process.argv.slice(2);
@@ -23,17 +23,31 @@ const S = db.settings;
 const SITE_URL = (S.site_url || 'https://www.saharanstyles.com').replace(/\/$/, '');
 const PER_PAGE = Number(S.posts_per_page || 10);
 
+/** Read a [vars] string out of wrangler.toml. */
+function fromWranglerToml(key) {
+  try {
+    const m = readFileSync('wrangler.toml', 'utf8')
+      .match(new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, 'm'));
+    return (m && m[1]) || '';
+  } catch { return ''; }
+}
+
 const site = {
   title: S.site_title || 'saharanstyles',
   description: S.site_description || '',
   url: SITE_URL,
   logo: '/media/2026/04/MainLogo.svg',
   brand: 'Saharan Styles',   // the footer wordmark, as the Elementor footer had it
-  // Public site key (safe in config); the secret half is a wrangler secret.
-  // With no key the widget is omitted and the Worker fails closed in
-  // production, so forms stay shut rather than silently unprotected.
-  turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || '',
+  // Public site key (it ships in the HTML); the secret half is a wrangler
+  // secret. wrangler.toml is the source of truth because Workers Builds does
+  // not put [vars] in the build command's environment -- reading only the env
+  // here would quietly ship a site with no widget on it. With no key anywhere
+  // the widget is omitted and the Worker falls back to the honeypot and the
+  // per-IP rate limit (src/worker/lib/turnstile.js).
+  turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || fromWranglerToml('TURNSTILE_SITE_KEY'),
 };
+// `newsletter()` is rendered from pages that have no `site` in scope.
+T.setTurnstileSiteKey(site.turnstileSiteKey);
 
 if (CLEAN && existsSync(OUT)) rmSync(OUT, { recursive: true });
 

@@ -46,6 +46,14 @@ h1, h2, h3, h4 { margin: 0; font-weight: 400; letter-spacing: -0.01em; }
   clip-path: inset(50%); white-space: nowrap;
 }
 
+/* Honeypot. Moved off-canvas rather than `display: none`, which is the first
+   thing a scripted submitter skips, and marked aria-hidden in the markup so a
+   screen reader never announces it. */
+.hp {
+  position: absolute; left: -9999px; top: auto;
+  width: 1px; height: 1px; overflow: hidden;
+}
+
 /* ---------------------------------------------------------------- ticker */
 .ticker {
   display: flex; align-items: stretch;
