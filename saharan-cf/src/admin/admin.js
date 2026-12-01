@@ -18,7 +18,16 @@ async function api(path, options = {}) {
   });
   if (res.status === 401) { showLogin(); throw new Error('Not signed in'); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    // Keep the body on the error. Several refusals are useful rather than
+    // final -- "that image is still used by these three posts", "this author
+    // has 12 posts, pick someone to inherit them" -- and the caller cannot
+    // offer the next step if all it gets is a sentence.
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -206,8 +215,16 @@ async function renderPosts({ params }, type = 'post') {
       <button class="button button-small" id="add-new">Add New</button>
     </div>
     <ul class="subsubsub">
-      ${['all', 'publish', 'draft', 'pending'].map((s) =>
-        `<li><a href="#/${type === 'page' ? 'pages' : 'posts'}?status=${s}" class="${s === status ? 'current' : ''}">${s === 'all' ? 'All' : esc(s)}</a></li>`).join('')}
+      ${['all', 'publish', 'draft', 'pending', 'trash']
+        // Trash only appears once there is something in it, as in WordPress.
+        .filter((s) => s !== 'trash' || (data.counts?.trash ?? 0) > 0 || status === 'trash')
+        .map((s) => {
+          const n = s === 'all'
+            ? Object.entries(data.counts || {}).filter(([k]) => k !== 'trash').reduce((a, [, v]) => a + v, 0)
+            : (data.counts?.[s] ?? 0);
+          const href = `#/${type === 'page' ? 'pages' : 'posts'}?status=${s}`;
+          return `<li><a href="${href}" class="${s === status ? 'current' : ''}">${s === 'all' ? 'All' : esc(s)} <span class="muted">(${n})</span></a></li>`;
+        }).join('')}
     </ul>
     <table class="wp-list-table">
       <thead><tr>
@@ -223,16 +240,49 @@ async function renderPosts({ params }, type = 'post') {
     const res = await api('/posts', { method: 'POST', body: JSON.stringify({ title: 'Untitled', type }) });
     location.hash = `#/edit/${res.id}`;
   });
+
+  const noun = type === 'page' ? 'page' : 'post';
+  for (const button of document.querySelectorAll('[data-post-action]')) {
+    button.addEventListener('click', async () => {
+      const { postAction, postId, postTitle } = button.dataset;
+      try {
+        if (postAction === 'trash') {
+          await api(`/posts/${postId}`, { method: 'DELETE' });
+          toast(`Moved to the trash. It is off the public site; the Trash tab can put it back.`);
+        } else if (postAction === 'restore') {
+          await api(`/posts/${postId}/restore`, { method: 'POST' });
+          toast('Restored as a draft.');
+        } else {
+          // The only irreversible one, so it says exactly what goes.
+          if (!confirm(`Permanently delete the ${noun} "${postTitle}"?\n\nThis also deletes its comments, and cannot be undone.`)) return;
+          const res = await api(`/posts/${postId}?permanent=1`, { method: 'DELETE' });
+          toast(res.deleted?.comments
+            ? `Deleted, along with ${res.deleted.comments} comment(s).`
+            : 'Deleted.');
+        }
+        router();
+        refreshSummary();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
 }
 
 const postRow = (p) => `
   <tr>
     <td class="column-title">
-      <a class="row-title" href="#/edit/${p.id}">${esc(p.title)}</a>
+      ${p.status === 'trash'
+        ? `<span class="row-title">${esc(p.title)}</span>`
+        : `<a class="row-title" href="#/edit/${p.id}">${esc(p.title)}</a>`}
       ${p.status !== 'publish' ? ` <span class="post-state">— ${esc(p.status)}</span>` : ''}
       <div class="row-actions">
-        <span><a href="#/edit/${p.id}">Edit</a></span>
-        <span><a href="/${esc(p.slug)}/" target="_blank" rel="noopener">View</a></span>
+        ${p.status === 'trash' ? `
+          <span><button class="button-link" data-post-action="restore" data-post-id="${p.id}">Restore</button></span>
+          <span class="delete"><button class="button-link" data-post-action="purge" data-post-id="${p.id}" data-post-title="${esc(p.title)}">Delete permanently</button></span>
+        ` : `
+          <span><a href="#/edit/${p.id}">Edit</a></span>
+          <span><a href="/${esc(p.slug)}/" target="_blank" rel="noopener">View</a></span>
+          <span class="delete"><button class="button-link" data-post-action="trash" data-post-id="${p.id}" data-post-title="${esc(p.title)}">Trash</button></span>
+        `}
       </div>
     </td>
     <td>${esc(p.author_name || '—')}</td>
@@ -431,6 +481,33 @@ async function renderMedia() {
     </div>
     <div class="media-grid" id="media-grid">${data.media.map(mediaTile).join('')}</div>`;
   wireUploads(() => router());
+
+  for (const button of document.querySelectorAll('[data-media-delete]')) {
+    button.addEventListener('click', async () => {
+      const { mediaDelete: id, mediaName: name } = button.dataset;
+      if (!confirm(`Delete "${name}"? The file is removed from storage and cannot be recovered.`)) return;
+      try {
+        await api(`/media/${id}`, { method: 'DELETE' });
+        toast('Deleted.');
+        router();
+      } catch (err) {
+        // 409 means something still points at it. Name what, rather than
+        // just refusing -- "in use" with no detail is a dead end.
+        const used = err.data?.inUse ? err.data : null;
+        if (!used) { toast(err.message, 'error'); return; }
+        const where = [
+          ...used.posts.map((p) => `• ${p.title} (${p.status})`),
+          ...used.users.map((u) => `• ${u.name}'s portrait`),
+        ].join('\n');
+        if (!confirm(`"${name}" is still used by:\n\n${where}\n\nDelete it anyway? Those will show a broken image.`)) return;
+        try {
+          await api(`/media/${id}?force=1`, { method: 'DELETE' });
+          toast('Deleted. Rebuilding the affected pages.');
+          router();
+        } catch (e2) { toast(e2.message, 'error'); }
+      }
+    });
+  }
 }
 
 const mediaTile = (m) => `
@@ -439,6 +516,9 @@ const mediaTile = (m) => `
       ? `<img src="/media/${esc(m.r2_key)}" alt="${esc(m.alt || '')}" loading="lazy">`
       : `<div style="display:grid;place-items:center;height:100%">${esc(m.mime_type)}</div>`}</div>
     <figcaption class="media-name">${esc(m.filename)}</figcaption>
+    <div class="row-actions" style="text-align:center">
+      <span class="delete"><button class="button-link" data-media-delete="${m.id}" data-media-name="${esc(m.filename)}">Delete</button></span>
+    </div>
   </figure>`;
 
 function wireUploads(onDone) {
@@ -739,7 +819,12 @@ async function renderTerms() {
   for (const button of document.querySelectorAll('[data-term-delete]')) {
     button.addEventListener('click', async () => {
       if (!confirm('Delete this term? Posts keep their content; they just lose this label.')) return;
-      await api(`/terms/${button.dataset.termDelete}`, { method: 'DELETE' }).catch((err) => toast(err.message, 'error'));
+      try {
+        const res = await api(`/terms/${button.dataset.termDelete}`, { method: 'DELETE' });
+        toast(res.rehomed
+          ? `"${res.name}" deleted. ${res.rehomed} post(s) had no other category and moved to Uncategorized.`
+          : `"${res.name}" deleted${res.posts ? ` from ${res.posts} post(s)` : ''}.`);
+      } catch (err) { toast(err.message, 'error'); }
       state.terms = [];
       router();
     });
@@ -780,6 +865,9 @@ async function renderUsers() {
         router();
       } catch (err) { toast(err.message, 'error'); }
     });
+  }
+  for (const button of document.querySelectorAll('[data-user-delete]')) {
+    button.addEventListener('click', () => deleteUserFlow(button.dataset.userDelete, button.dataset.userName));
   }
   for (const button of document.querySelectorAll('[data-avatar-clear]')) {
     button.addEventListener('click', async () => {
@@ -833,6 +921,9 @@ async function renderUsers() {
       <td class="column-title">
         <span class="row-title">${esc(u.display_name)}</span>
         <div class="muted">${esc(u.login)} &middot; ${esc(u.email || 'no email')}</div>
+        ${isAdmin && u.id !== state.me?.id ? `<div class="row-actions">
+          <span class="delete"><button class="button-link" data-user-delete="${u.id}" data-user-name="${esc(u.display_name)}">Delete</button></span>
+        </div>` : ''}
       </td>
       <td>
         <input type="text" data-role-title="${u.id}" value="${esc(u.role_title || '')}"
@@ -849,6 +940,53 @@ async function renderUsers() {
       <td>${u.can_sign_in ? 'Yes' : '<span class="muted">No password set</span>'}</td>
     </tr>`;
   }
+}
+
+/**
+ * Deleting an author is two questions, not one: are you sure, and what
+ * happens to what they wrote. The API refuses with the second until it is
+ * answered, so the first attempt is deliberately allowed to fail.
+ */
+async function deleteUserFlow(id, name) {
+  const attempt = async (query) => api(`/users/${id}${query}`, { method: 'DELETE' });
+
+  if (!confirm(`Delete the account "${name}"?`)) return;
+
+  try {
+    await attempt('');
+    toast(`${name} deleted.`);
+  } catch (err) {
+    if (!err.data?.needsChoice) { toast(err.message, 'error'); return; }
+
+    const { posts, published, candidates } = err.data;
+    const list = candidates.map((c, i) => `  ${i + 1}. ${c.display_name} (${c.role})`).join('\n');
+    const answer = prompt(
+      `${name} wrote ${posts} post(s)${published ? `, ${published} of them published` : ''}.\n\n`
+      + `Type a number to give those posts to someone else:\n${list}\n\n`
+      + 'Or type TRASH to move them all to the trash.',
+      '1',
+    );
+    if (answer === null) return;
+
+    let query = '';
+    if (/^trash$/i.test(answer.trim())) {
+      query = '?purge_posts=1';
+    } else {
+      const pick = candidates[Number(answer.trim()) - 1];
+      if (!pick) { toast('That was not one of the options; nothing was deleted.', 'error'); return; }
+      if (!confirm(`Give ${posts} post(s) to ${pick.display_name} and delete ${name}?`)) return;
+      query = `?reassign=${pick.id}`;
+    }
+
+    try {
+      const res = await attempt(query);
+      toast(res.trashed
+        ? `${name} deleted. Their ${posts} post(s) are in the trash.`
+        : `${name} deleted. Their ${posts} post(s) kept, under a new byline.`);
+    } catch (e2) { toast(e2.message, 'error'); return; }
+  }
+  router();
+  refreshSummary();
 }
 
 const initialsOf = (name) =>

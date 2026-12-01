@@ -263,6 +263,29 @@ Uploads go straight to R2. SVG is deliberately rejected on upload — the
 migrated library holds 23 from Elementor, but accepting new ones means
 accepting active content; existing SVGs are served with a sandboxing CSP.
 
+## Deleting things
+
+Everything the admin lists can be deleted, and what that means differs by
+kind, because the consequences do.
+
+| | Deleting it does |
+|---|---|
+| **Posts, pages** | moves to the **Trash**, which takes it off the public site and rebuilds. From the Trash tab: **Restore** (as a draft) or **Delete permanently**, which also takes its comments. |
+| **Media** | refuses while a post or a byline still points at it, naming each one; confirming again forces it. Removes the R2 object *and* every WordPress-era derivative listed in `sizes`. |
+| **Users** | asks what happens to their posts first — reassign to another author, or trash them. Refuses deleting yourself, or the last administrator who can sign in. Their sessions cascade, so they are signed out immediately. |
+| **Categories, tags** | removes the label. A post left with no category at all gets Uncategorized, which cannot itself be deleted. |
+| **Comments, messages, sign-ups** | deleted outright; they have nothing downstream. |
+
+Two rules shaped this. Nothing a publisher can click **once** destroys
+writing — posts take two deliberate steps and sit recoverable in between.
+And a delete that changes a published page triggers a rebuild, so the live
+site stops showing it immediately rather than whenever the next build runs.
+
+Deleting an author is the one with a hidden edge: `posts.author_id` is
+`ON DELETE SET NULL`, so doing it carelessly would strip the byline off every
+article they wrote and leave readers looking at "by —". The API refuses with
+a 409 listing the other authors until it is told which one inherits the work.
+
 ## Rebuilds
 
 Publishing in the admin records the affected paths in `rebuild_queue` and fires

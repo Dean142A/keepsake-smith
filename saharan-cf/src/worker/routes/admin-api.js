@@ -100,8 +100,18 @@ async function route(request, env, ctx, path) {
     const id = Number(postMatch[1]);
     if (method === 'GET') return getPost(id, env);
     if (method === 'PUT') return updatePost(id, request, env, ctx, user);
-    if (method === 'DELETE') return deletePost(id, env, ctx, user);
+    // Two steps, as in WordPress: DELETE moves to the trash, and only a
+    // second DELETE with ?permanent=1 destroys it. Nothing a publisher can
+    // click once takes the words away for good.
+    if (method === 'DELETE') {
+      return url.searchParams.get('permanent') === '1'
+        ? purgePost(id, env, ctx, user)
+        : deletePost(id, env, ctx, user);
+    }
   }
+
+  const restoreMatch = path.match(/^\/posts\/(\d+)\/restore$/);
+  if (restoreMatch && method === 'POST') return restorePost(Number(restoreMatch[1]), env, ctx, user);
 
   // ---------------------------------------------------------------- comments
   if (path === '/comments' && method === 'GET') {
@@ -258,6 +268,9 @@ async function route(request, env, ctx, path) {
   if (path === '/media' && method === 'POST') return uploadMedia(request, env, user);
 
   const mediaMatch = path.match(/^\/media\/(\d+)$/);
+  if (mediaMatch && method === 'DELETE') {
+    return deleteMedia(Number(mediaMatch[1]), url, env, ctx, user);
+  }
   if (mediaMatch && method === 'PUT') {
     const body = await request.json().catch(() => ({}));
     await env.DB.prepare('UPDATE media SET alt = ?, title = ? WHERE id = ?')
@@ -294,8 +307,46 @@ async function route(request, env, ctx, path) {
   const termMatch = path.match(/^\/terms\/(\d+)$/);
   if (termMatch && method === 'DELETE') {
     if (!can(user, 'publish')) return bad('Not allowed', 403);
-    await env.DB.prepare('DELETE FROM terms WHERE id = ?').bind(Number(termMatch[1])).run();
-    return json({ ok: true });
+    const termId = Number(termMatch[1]);
+    const term = await env.DB.prepare('SELECT * FROM terms WHERE id = ?').bind(termId).first();
+    if (!term) return bad('Not found', 404);
+    // WordPress will not let you delete the default category either: every
+    // post has to be able to fall back to something.
+    if (term.taxonomy === 'category' && term.slug === 'uncategorized') {
+      return bad('Uncategorized is the fallback category and cannot be deleted.', 409);
+    }
+
+    const affected = await env.DB.prepare(
+      `SELECT count(*) n, sum(p.status = 'publish') pub FROM post_terms pt
+         JOIN posts p ON p.id = pt.post_id WHERE pt.term_id = ?`,
+    ).bind(termId).first();
+
+    // post_terms is ON DELETE CASCADE, so the labels go with the term.
+    await env.DB.prepare('DELETE FROM terms WHERE id = ?').bind(termId).run();
+
+    // A post with no category at all renders without its section strip and
+    // drops out of every archive, so anything left bare gets the fallback.
+    let rehomed = 0;
+    if (term.taxonomy === 'category') {
+      const fallback = await env.DB.prepare(
+        "SELECT id FROM terms WHERE taxonomy = 'category' AND slug = 'uncategorized'",
+      ).first();
+      if (fallback) {
+        const res = await env.DB.prepare(
+          `INSERT OR IGNORE INTO post_terms (post_id, term_id)
+             SELECT p.id, ? FROM posts p
+              WHERE p.type = 'post' AND NOT EXISTS (
+                SELECT 1 FROM post_terms pt JOIN terms t ON t.id = pt.term_id
+                 WHERE pt.post_id = p.id AND t.taxonomy = 'category')`,
+        ).bind(fallback.id).run();
+        rehomed = res?.meta?.changes ?? 0;
+      }
+    }
+
+    const deploy = (affected?.pub ?? 0) > 0
+      ? await triggerDeploy(env)
+      : { ok: false, reason: 'no published post used it' };
+    return json({ ok: true, name: term.name, posts: affected?.n ?? 0, rehomed, deploy });
   }
 
   // ---------------------------------------------------------------- users
@@ -312,6 +363,9 @@ async function route(request, env, ctx, path) {
   }
 
   const userMatch = path.match(/^\/users\/(\d+)$/);
+  if (userMatch && method === 'DELETE') {
+    return deleteUser(Number(userMatch[1]), url, env, ctx, user);
+  }
   if (userMatch && method === 'PUT') {
     const id = Number(userMatch[1]);
     const body = await request.json().catch(() => ({}));
@@ -476,7 +530,14 @@ async function listPosts(url, env) {
   const where = ['p.type = ?'];
   const binds = [type];
   if (status && status !== 'all') { where.push('p.status = ?'); binds.push(status); }
+  // "All" means everything except the trash, which has its own tab. Without
+  // this, deleting something leaves it sitting in the default view.
+  else { where.push("p.status <> 'trash'"); }
   if (q) { where.push('p.title LIKE ?'); binds.push(`%${q}%`); }
+
+  const counts = await env.DB.prepare(
+    'SELECT status, count(*) AS n FROM posts WHERE type = ? GROUP BY status',
+  ).bind(type).all();
 
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.slug, p.title, p.status, p.published_at, p.updated_at,
@@ -494,7 +555,12 @@ async function listPosts(url, env) {
     `SELECT count(*) n FROM posts p WHERE ${where.join(' AND ')}`,
   ).bind(...binds).first();
 
-  return json({ posts: results || [], page, pages: Math.max(1, Math.ceil((total?.n ?? 0) / per)) });
+  return json({
+    posts: results || [],
+    page,
+    pages: Math.max(1, Math.ceil((total?.n ?? 0) / per)),
+    counts: Object.fromEntries((counts.results || []).map((r) => [r.status, r.n])),
+  });
 }
 
 async function getPost(id, env) {
@@ -598,13 +664,121 @@ async function updatePost(id, request, env, ctx, user) {
   return json({ ok: true, slug, status, rebuild: affected, deploy });
 }
 
+/** Move to the trash. Reversible, and the only thing the Delete link does. */
 async function deletePost(id, env, ctx, user) {
   if (!can(user, 'publish')) return bad('Not allowed', 403);
   const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
   if (!post) return bad('Not found', 404);
+  if (post.status === 'trash') return json({ ok: true, status: 'trash' });
+
   await env.DB.prepare("UPDATE posts SET status = 'trash', updated_at = ? WHERE id = ?").bind(nowIso(), id).run();
   await queueRebuild(env, post, { status: 'trash' });
-  return json({ ok: true });
+  // A trashed post must stop being served, so this rebuilds like a publish
+  // does -- otherwise the page stays up until something else triggers a build.
+  const deploy = post.status === 'publish' ? await triggerDeploy(env) : { ok: false, reason: 'was not published' };
+  return json({ ok: true, status: 'trash', deploy });
+}
+
+/** Out of the trash, as a draft -- never straight back to the live site. */
+async function restorePost(id, env, ctx, user) {
+  if (!can(user, 'publish')) return bad('Not allowed', 403);
+  const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
+  if (!post) return bad('Not found', 404);
+  if (post.status !== 'trash') return bad('That is not in the trash.');
+  await env.DB.prepare("UPDATE posts SET status = 'draft', updated_at = ? WHERE id = ?").bind(nowIso(), id).run();
+  return json({ ok: true, status: 'draft' });
+}
+
+/**
+ * Destroy it. Only reachable from the trash, and only with ?permanent=1.
+ *
+ * post_terms and comments are ON DELETE CASCADE, and the FTS triggers drop
+ * the index row, so one DELETE is enough -- but say what went with it, because
+ * "and 12 comments" is the part someone wants to know before confirming.
+ */
+async function purgePost(id, env, ctx, user) {
+  if (!can(user, 'publish')) return bad('Not allowed', 403);
+  const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
+  if (!post) return bad('Not found', 404);
+  if (post.status !== 'trash') {
+    return bad('Move it to the trash first. Permanent deletion is only possible from there.', 409);
+  }
+  const comments = await env.DB.prepare('SELECT count(*) n FROM comments WHERE post_id = ?').bind(id).first();
+  await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run();
+  // The page is already off the site (trashing rebuilt), so no deploy here.
+  return json({ ok: true, deleted: { post: post.title, comments: comments?.n ?? 0 } });
+}
+
+/**
+ * Delete a user, after deciding what happens to anything they wrote.
+ *
+ * posts.author_id is ON DELETE SET NULL, so deleting an author without
+ * thinking about it would strip the byline off every article they wrote and
+ * leave them reading "by —". So this refuses until told: ?reassign=<id> moves
+ * their work to someone else, ?purge_posts=1 trashes it. Sessions cascade, so
+ * the person is signed out everywhere the moment they are removed.
+ */
+async function deleteUser(id, url, env, ctx, actor) {
+  if (!can(actor, 'manageUsers')) return bad('Not allowed', 403);
+  if (id === actor.id) return bad('You cannot delete your own account.', 409);
+
+  const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+  if (!target) return bad('Not found', 404);
+
+  // Locking everyone out of the admin is not a thing one click should do.
+  if (target.role === 'admin') {
+    const admins = await env.DB.prepare(
+      "SELECT count(*) n FROM users WHERE role = 'admin' AND password_hash IS NOT NULL",
+    ).first();
+    if ((admins?.n ?? 0) <= 1 && target.password_hash) {
+      return bad('That is the only administrator who can sign in. Give someone else admin access first.', 409);
+    }
+  }
+
+  const owned = await env.DB.prepare(
+    "SELECT count(*) n, sum(status = 'publish') pub FROM posts WHERE author_id = ?",
+  ).bind(id).first();
+  const n = owned?.n ?? 0;
+
+  const reassign = Number(url.searchParams.get('reassign')) || 0;
+  const purge = url.searchParams.get('purge_posts') === '1';
+
+  if (n > 0 && !reassign && !purge) {
+    const { results } = await env.DB.prepare(
+      'SELECT id, display_name, role FROM users WHERE id <> ? ORDER BY display_name',
+    ).bind(id).all();
+    return json({
+      error: `${target.display_name} has ${n} post(s). Choose what happens to them.`,
+      needsChoice: true,
+      posts: n,
+      published: owned?.pub ?? 0,
+      candidates: results || [],
+    }, { status: 409 });
+  }
+
+  if (reassign) {
+    const to = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(reassign).first();
+    if (!to) return bad('That author does not exist.', 400);
+    await env.DB.prepare('UPDATE posts SET author_id = ? WHERE author_id = ?').bind(reassign, id).run();
+  } else if (purge) {
+    // Trash rather than destroy: this is already a big enough action, and the
+    // posts can still be recovered from the Trash tab afterwards.
+    await env.DB.prepare("UPDATE posts SET status = 'trash', updated_at = ? WHERE author_id = ?")
+      .bind(nowIso(), id).run();
+  }
+
+  // Queue the rebuild *before* the row goes: queueAuthorRebuild reads the
+  // user's slug and their posts to work out which pages change, and after the
+  // DELETE there is nothing left for it to find.
+  const hadPublished = (owned?.pub ?? 0) > 0;
+  if (hadPublished) await queueAuthorRebuild(env, id);
+
+  await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
+
+  // Bylines and author archives change, so the site has to be rebuilt.
+  let deploy = { ok: false, reason: 'they had nothing published' };
+  if (hadPublished) deploy = await triggerDeploy(env);
+  return json({ ok: true, deleted: target.display_name, posts: n, reassigned: reassign || null, trashed: purge, deploy });
 }
 
 // ------------------------------------------------------------------ media
@@ -613,6 +787,82 @@ const UPLOAD_TYPES = {
   'image/webp': 'webp', 'image/avif': 'avif', 'application/pdf': 'pdf',
 };
 const MAX_UPLOAD = 25 * 1024 * 1024;
+
+/**
+ * Where a media row is still pointed at. Checked before deleting, because a
+ * broken image in a published article is the kind of damage nobody notices
+ * for weeks -- there is no error, just a grey box.
+ */
+async function mediaUsage(env, row) {
+  const [featured, avatars, inBody] = await Promise.all([
+    env.DB.prepare(
+      "SELECT id, title, status FROM posts WHERE featured_media_id = ? OR og_media_id = ?",
+    ).bind(row.id, row.id).all(),
+    env.DB.prepare('SELECT id, display_name FROM users WHERE avatar_media_id = ?').bind(row.id).all(),
+    // The body carries image URLs as text, so the key is the only link.
+    // instr() rather than LIKE: D1 refuses `content_html LIKE '%key%'` with
+    // "LIKE or GLOB pattern too complex", and LIKE would be wrong anyway --
+    // an underscore in a filename is a single-character wildcard, so
+    // "IMG_5118.jpg" would also match "IMG-5118.jpg".
+    env.DB.prepare('SELECT id, title, status FROM posts WHERE instr(content_html, ?) > 0')
+      .bind(row.r2_key).all(),
+  ]);
+  const posts = new Map();
+  for (const p of [...(featured.results || []), ...(inBody.results || [])]) posts.set(p.id, p);
+  return {
+    posts: [...posts.values()],
+    users: avatars.results || [],
+    get total() { return this.posts.length + this.users.length; },
+  };
+}
+
+/**
+ * Delete a media item and the R2 objects behind it.
+ *
+ * Refuses while anything still points at it, unless ?force=1 -- so the normal
+ * path cannot silently break a live page, and the override exists for the
+ * cases where that is exactly what you mean.
+ */
+async function deleteMedia(id, url, env, ctx, user) {
+  if (!can(user, 'publish')) return bad('Not allowed', 403);
+  const row = await env.DB.prepare('SELECT * FROM media WHERE id = ?').bind(id).first();
+  if (!row) return bad('Not found', 404);
+
+  const usage = await mediaUsage(env, row);
+  if (usage.total && url.searchParams.get('force') !== '1') {
+    return json({
+      error: 'That image is still in use.',
+      inUse: true,
+      posts: usage.posts.map((p) => ({ id: p.id, title: p.title, status: p.status })),
+      users: usage.users.map((u) => ({ id: u.id, name: u.display_name })),
+    }, { status: 409 });
+  }
+
+  // Every derivative, not just the original: WordPress generated -300x200 and
+  // friends, and they are listed in `sizes`. Leaving them behind would quietly
+  // keep paying for storage of a file nobody can reach.
+  const keys = new Set([row.r2_key]);
+  try {
+    for (const size of Object.values(JSON.parse(row.sizes || '{}'))) {
+      if (size && size.key) keys.add(size.key);
+    }
+  } catch { /* a malformed sizes blob should not block the delete */ }
+
+  const removed = [];
+  for (const key of keys) {
+    try { await env.MEDIA.delete(key); removed.push(key); }
+    catch (err) { console.error('R2 delete failed', key, err && err.message); }
+  }
+
+  // The row goes whether or not R2 cooperated: a dangling object costs
+  // storage, a dangling row shows a broken thumbnail in the library forever.
+  await env.DB.prepare('DELETE FROM media WHERE id = ?').bind(id).run();
+
+  let deploy = { ok: false, reason: 'nothing published referenced it' };
+  if (usage.posts.some((p) => p.status === 'publish')) deploy = await triggerDeploy(env);
+
+  return json({ ok: true, removed: removed.length, objects: keys.size, deploy });
+}
 
 async function uploadMedia(request, env, user) {
   if (!can(user, 'upload')) return bad('Not allowed', 403);
