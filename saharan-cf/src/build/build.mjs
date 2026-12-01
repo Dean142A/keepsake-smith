@@ -18,6 +18,21 @@ const DB_PATH = arg('db', join(process.env.TMPDIR || '/tmp', 'saharanstyles-veri
 const OUT = arg('out', 'dist');
 const CLEAN = argv.includes('--clean');
 
+if (!existsSync(DB_PATH)) {
+  // The generator reads a snapshot; it does not know how to make one. Saying
+  // so beats the bare "unable to open database file" that node:sqlite throws,
+  // which is what a clean CI container used to get from `npm run build`.
+  console.error(`
+No content snapshot at ${DB_PATH}.
+
+  npm run build            fetches the published content and builds (what CI runs)
+  npm run seed:local       builds a snapshot from seeds/ instead
+
+To point at one you already have:
+  node src/build/build.mjs --db <file.sqlite> --out dist
+`);
+  process.exit(1);
+}
 const db = open(DB_PATH);
 const S = db.settings;
 const SITE_URL = (S.site_url || 'https://www.saharanstyles.com').replace(/\/$/, '');
