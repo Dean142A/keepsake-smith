@@ -47,31 +47,21 @@ half a minute. A push to `main` does the same. What is left is optional.
    **Settings → Builds → Connect** from the Cloudflare side, which installs the
    app as part of the flow; installing it from GitHub alone does not configure
    the project.
-3. **`BREVO_API_KEY`**, if you want contact-form messages forwarded as email.
-   They are stored and shown in the admin's Messages screen either way, so
-   nothing is lost without it — this only decides whether you get a nudge.
+3. ~~**`BREVO_API_KEY`**~~ — **done and proven on 1 December.** Contact-form
+   messages are emailed to `admin_email` through Brevo, sending as the
+   verified `Saharan Styles <noreply@saharanstyles.com>`, with `replyTo` set
+   to the reader so a reply in your mail client answers them.
 
-   ```bash
-   scripts/set-brevo-key.sh --check
-   ```
+   One thing to know if mail ever stops: the account had Brevo's **Authorised
+   IPs** switched on, and it had to come off. A Worker calls Brevo from
+   Cloudflare's edge, which has no fixed egress IP, so an allowlist cannot be
+   satisfied — it would have refused every send while a test from a listed
+   laptop passed. If that setting is ever turned back on, mail dies silently:
+   messages still save, `emailed` just stays 0.
 
-   Copy the key from **Brevo → SMTP & API → API keys**, then run that. It
-   calls Brevo with the key before storing anything, so a wrong or revoked key
-   fails in front of you, and it prints the account's **verified senders** —
-   Brevo refuses mail from an address that is not on that list, which its send
-   documentation does not mention. Drop `--check` to store it.
+   `scripts/set-brevo-key.sh --check` re-verifies the key and prints the
+   verified senders. **Messages → Send test email** proves the live path.
 
-   If `noreply@saharanstyles.com` is not among the verified senders, either
-   verify it in Brevo or point `mail_from` at one that is:
-
-   ```bash
-   npx wrangler d1 execute saharanstyles --remote --command "INSERT INTO settings (key,value) VALUES ('mail_from','you@example.com') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
-   ```
-
-   Then prove it: **Messages → Send test email**. That sends a real email and
-   shows Brevo's own error if it fails, which is the only way to catch an
-   unverified sender — the contact form saves the message either way and just
-   leaves `emailed` at 0.
 4. **Author portraits.** The Users screen takes them; none have been uploaded.
 5. **Ten posts have images that were already broken on the WordPress site.**
    `npm run check:media` lists them. The files are missing from the uploads

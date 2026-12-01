@@ -374,6 +374,31 @@ is deliberate — nothing those forms accept is published without a person
 approving it, so an unprotected form means spam in a moderation queue, while a
 closed one means a reader who cannot reach the publication at all.
 
+### Proving mail works, without a session
+
+The admin's **Send test email** button is the everyday check. To exercise the
+real path -- the Worker on Cloudflare's edge, the real secret, the real
+database -- without an admin password:
+
+```bash
+npx wrangler dev --remote --port 8788 --var ALLOW_FORMS_WITHOUT_TURNSTILE:true
+curl -X POST http://localhost:8788/api/contact \
+  --form-string "name=Check" --form-string "email=you@example.com" \
+  --form-string "message=End-to-end check."
+npx wrangler d1 execute saharanstyles --remote \
+  --command "SELECT name, emailed FROM contact_messages ORDER BY id DESC LIMIT 1"
+```
+
+`emailed = 1` means Brevo accepted it. `--remote` runs the Worker on the edge
+against the live bindings, and the Turnstile bypass is a flag on that dev
+session only -- it is not in `wrangler.toml` and cannot reach the deployed
+Worker. Delete the test row afterwards.
+
+This is how the Brevo setup was verified. It is worth more than a send from a
+laptop, because the question is whether *the Worker* can reach Brevo: the
+account had `Authorised IPs` switched on, which would have refused every send
+from Cloudflare's edge while a local test from an allowlisted machine passed.
+
 ### Publishing without the dashboard
 
 `npm run publish:site` rebuilds from the live content and deploys. It is the
