@@ -45,6 +45,33 @@ export async function verifyPassword(password, stored) {
   return timingSafeEqual(toHex(bits), want);
 }
 
+/**
+ * A fresh password for a new account, or a reset.
+ *
+ * Shown to the administrator once and never stored in the clear. The
+ * alphabet drops the characters people mistype reading one off a screen --
+ * 0/O and 1/l/I -- leaving 31, so sixteen of them is about 79 bits. The
+ * dashes are for transcription only and add nothing either way.
+ *
+ * Rejection sampling rather than a plain modulo: 65536 is not a multiple of
+ * 31, so `n % 31` would make the first five letters very slightly likelier.
+ * The bias is tiny, but discarding the overhang costs one extra draw in two
+ * thousand and removes the need to argue about it.
+ */
+export function generatePassword(length = 16) {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const limit = Math.floor(65536 / alphabet.length) * alphabet.length;
+  const chars = [];
+  while (chars.length < length) {
+    for (const n of crypto.getRandomValues(new Uint16Array(length))) {
+      if (n >= limit) continue;
+      chars.push(alphabet[n % alphabet.length]);
+      if (chars.length === length) break;
+    }
+  }
+  return chars.join('').replace(/(.{4})(?=.)/g, '$1-');
+}
+
 /** Constant-time compare, so a wrong guess leaks nothing through timing. */
 export function timingSafeEqual(a, b) {
   if (a.length !== b.length) return false;

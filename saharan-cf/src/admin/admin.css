@@ -107,6 +107,13 @@ input:focus, select:focus, textarea:focus {
 label { display: block; margin-bottom: 4px; font-weight: 500; }
 
 /* ----------------------------------------------------------------- cards */
+/* Stacked label-and-control, for the short forms that live inside a postbox
+   (add a contributor, add a category). Capped in width because a full-width
+   text input on a wide screen reads as a mistake. */
+.field { margin-bottom: 10px; }
+.field > label { display: block; font-weight: 600; margin-bottom: 3px; }
+.field input, .field select { width: 100%; max-width: 420px; }
+
 .postbox {
   background: var(--wp-card); border: 1px solid var(--wp-border);
   box-shadow: 0 1px 1px rgba(0,0,0,.04); margin-bottom: 20px;

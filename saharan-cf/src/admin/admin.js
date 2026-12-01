@@ -31,6 +31,39 @@ async function api(path, options = {}) {
   return data;
 }
 
+/**
+ * Show a freshly generated password, once.
+ *
+ * Deliberately not a toast: a toast clears itself after five seconds, and
+ * this is the only time this value exists anywhere readable. It stays until
+ * dismissed, and says plainly that there is no second chance -- the stored
+ * form is a PBKDF2 hash, so nothing can recover it afterwards.
+ */
+function showPassword(name, login, password) {
+  const box = document.createElement('div');
+  box.className = 'notice notice-warning';
+  box.style.cssText = 'position:relative;padding:14px 16px';
+  box.innerHTML = `
+    <p style="margin:0 0 6px"><strong>Password for ${esc(name)}</strong>${login ? ` (username <code>${esc(login)}</code>)` : ''}</p>
+    <p style="margin:0 0 10px">
+      <code class="new-password" style="font-size:18px;letter-spacing:.5px;user-select:all">${esc(password)}</code>
+    </p>
+    <p class="muted" style="margin:0 0 10px">
+      Copy it now and send it to them. It is not stored anywhere readable and
+      cannot be shown again — if it is lost, issue another one.
+    </p>
+    <button class="button button-small" type="button">Copy</button>
+    <button class="button button-small" type="button" data-dismiss>Done</button>`;
+
+  const [copy, done] = box.querySelectorAll('button');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(password); copy.textContent = 'Copied'; }
+    catch { copy.textContent = 'Select it and copy'; }
+  });
+  done.addEventListener('click', () => box.remove());
+  $('#toast').prepend(box);
+}
+
 function toast(message, kind = 'success') {
   const el = document.createElement('p');
   el.className = `notice notice-${kind}`;
@@ -837,11 +870,39 @@ async function renderUsers() {
   const isAdmin = state.me?.role === 'admin';
 
   $('#screen').innerHTML = `
-    <div class="page-head"><h1>Users</h1></div>
+    <div class="page-head">
+      <h1>Users</h1>
+      ${isAdmin ? '<button class="button button-small" id="add-user">Add New</button>' : ''}
+    </div>
     <p class="muted" style="margin-top:-8px">
       The portrait and byline appear beside every story this person writes, and on the
       homepage contributor row. Saving one queues a rebuild of their pages.
     </p>
+    ${isAdmin ? `
+    <div class="postbox" id="new-user" hidden style="margin-bottom:16px">
+      <div class="postbox-header"><h2>Add a contributor</h2></div>
+      <div class="inside">
+        <div class="field"><label for="nu-name">Name</label>
+          <input id="nu-name" type="text" placeholder="Ada Okonkwo" maxlength="120"></div>
+        <div class="field"><label for="nu-login">Username</label>
+          <input id="nu-login" type="text" placeholder="left blank, taken from the name" maxlength="60"></div>
+        <div class="field"><label for="nu-email">Email</label>
+          <input id="nu-email" type="email" placeholder="optional" maxlength="160"></div>
+        <div class="field"><label for="nu-title">Byline</label>
+          <input id="nu-title" type="text" placeholder="Contributor, Saharan Styles" maxlength="120"></div>
+        <div class="field"><label for="nu-role">Role</label>
+          <select id="nu-role">
+            <option value="author" selected>author — writes and edits their own posts</option>
+            <option value="editor">editor — publishes and moderates everything</option>
+            <option value="subscriber">subscriber — a byline only, cannot sign in</option>
+            <option value="admin">admin — everything, including users</option>
+          </select></div>
+        <p><label><input type="checkbox" id="nu-pw"> Give them a password so they can sign in</label></p>
+        <p class="muted">Leave that unticked for someone who only needs a byline on their stories.</p>
+        <button class="button button-primary" id="nu-save">Add contributor</button>
+        <button class="button" id="nu-cancel">Cancel</button>
+      </div>
+    </div>` : ''}
     <table class="wp-list-table">
       <thead><tr>
         <th style="width:90px">Photo</th><th class="column-title">Name</th>
@@ -849,9 +910,9 @@ async function renderUsers() {
       </tr></thead>
       <tbody>${users.map(userRow).join('')}</tbody>
     </table>
-    <p class="muted">Passwords are set from the command line with
-      <code>node scripts/set-password.mjs &lt;username&gt; --remote</code> —
-      WordPress password hashes were not migrated.</p>`;
+    <p class="muted">A password can also be set from the command line with
+      <code>node scripts/set-password.mjs &lt;username&gt; --remote</code>, which lets
+      someone choose their own rather than being given one.</p>`;
 
   // portrait
   for (const button of document.querySelectorAll('[data-avatar]')) {
@@ -866,6 +927,41 @@ async function renderUsers() {
       } catch (err) { toast(err.message, 'error'); }
     });
   }
+  const addButton = $('#add-user');
+  if (addButton) {
+    const panel = $('#new-user');
+    addButton.addEventListener('click', () => { panel.hidden = !panel.hidden; if (!panel.hidden) $('#nu-name').focus(); });
+    $('#nu-cancel').addEventListener('click', () => { panel.hidden = true; });
+    $('#nu-save').addEventListener('click', async () => {
+      const payload = {
+        display_name: $('#nu-name').value,
+        login: $('#nu-login').value,
+        email: $('#nu-email').value,
+        role_title: $('#nu-title').value,
+        role: $('#nu-role').value,
+        with_password: $('#nu-pw').checked,
+      };
+      try {
+        const res = await api('/users', { method: 'POST', body: JSON.stringify(payload) });
+        if (res.password) showPassword(payload.display_name, res.login, res.password);
+        else toast(`${payload.display_name} added. They have no password, so they cannot sign in.`);
+        router();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
+  for (const button of document.querySelectorAll('[data-user-password]')) {
+    button.addEventListener('click', async () => {
+      const { userPassword: id, userName: name } = button.dataset;
+      if (!confirm(`Give ${name} a new password?\n\nTheir current one stops working immediately and they are signed out everywhere.`)) return;
+      try {
+        const res = await api(`/users/${id}/password`, { method: 'POST' });
+        showPassword(res.name, null, res.password);
+        router();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
   for (const button of document.querySelectorAll('[data-user-delete]')) {
     button.addEventListener('click', () => deleteUserFlow(button.dataset.userDelete, button.dataset.userName));
   }
@@ -921,8 +1017,9 @@ async function renderUsers() {
       <td class="column-title">
         <span class="row-title">${esc(u.display_name)}</span>
         <div class="muted">${esc(u.login)} &middot; ${esc(u.email || 'no email')}</div>
-        ${isAdmin && u.id !== state.me?.id ? `<div class="row-actions">
-          <span class="delete"><button class="button-link" data-user-delete="${u.id}" data-user-name="${esc(u.display_name)}">Delete</button></span>
+        ${isAdmin ? `<div class="row-actions">
+          <span><button class="button-link" data-user-password="${u.id}" data-user-name="${esc(u.display_name)}">${u.can_sign_in ? 'New password' : 'Give a password'}</button></span>
+          ${u.id !== state.me?.id ? `<span class="delete"><button class="button-link" data-user-delete="${u.id}" data-user-name="${esc(u.display_name)}">Delete</button></span>` : ''}
         </div>` : ''}
       </td>
       <td>

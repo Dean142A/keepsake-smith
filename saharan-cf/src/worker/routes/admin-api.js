@@ -4,7 +4,7 @@
 // roles the users were migrated with.
 
 import { json, bad, sameOrigin } from '../lib/respond.js';
-import { currentUser, createSession, destroySession, sessionCookie, clearCookie, verifyPassword, can } from '../lib/auth.js';
+import { currentUser, createSession, destroySession, sessionCookie, clearCookie, verifyPassword, hashPassword, generatePassword, can } from '../lib/auth.js';
 import { queueRebuild, triggerDeploy } from '../lib/deploy.js';
 import { bumpContentVersion, contentVersion } from './export.js';
 import { turnstileConfigured } from '../lib/turnstile.js';
@@ -362,6 +362,11 @@ async function route(request, env, ctx, path) {
     return json({ users: results || [] });
   }
 
+  if (path === '/users' && method === 'POST') return createUser(request, env, user);
+
+  const passwordMatch = path.match(/^\/users\/(\d+)\/password$/);
+  if (passwordMatch && method === 'POST') return resetPassword(Number(passwordMatch[1]), env, user);
+
   const userMatch = path.match(/^\/users\/(\d+)$/);
   if (userMatch && method === 'DELETE') {
     return deleteUser(Number(userMatch[1]), url, env, ctx, user);
@@ -707,6 +712,87 @@ async function purgePost(id, env, ctx, user) {
   await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run();
   // The page is already off the site (trashing rebuilt), so no deploy here.
   return json({ ok: true, deleted: { post: post.title, comments: comments?.n ?? 0 } });
+}
+
+/**
+ * Add a contributor.
+ *
+ * The account is created without a password unless one is asked for; an
+ * account that cannot sign in is harmless and is exactly what a byline-only
+ * contributor needs. When a password is asked for, it is generated here and
+ * returned once in the response. It is never stored in the clear, never
+ * logged, and cannot be read back afterwards -- a second reset is the only
+ * way to see one again.
+ */
+async function createUser(request, env, actor) {
+  if (!can(actor, 'manageUsers')) return bad('Not allowed', 403);
+  const body = await request.json().catch(() => ({}));
+
+  const displayName = String(body.display_name ?? '').trim().slice(0, 120);
+  if (displayName.length < 2) return bad('Give the person a name.');
+
+  const login = (String(body.login ?? '').trim() || slugify(displayName)).toLowerCase().slice(0, 60);
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(login)) {
+    return bad('A username can use letters, numbers, dots, dashes and underscores.');
+  }
+
+  const email = String(body.email ?? '').trim().slice(0, 160);
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad('That email address does not look right.');
+
+  const role = String(body.role ?? 'author');
+  if (!['admin', 'editor', 'author', 'subscriber'].includes(role)) return bad('bad role');
+
+  // login and slug are both UNIQUE, so say which collided rather than
+  // letting a constraint error surface as a 500.
+  const slug = await uniqueUserSlug(env, slugify(displayName) || login);
+  const clash = await env.DB.prepare('SELECT login FROM users WHERE login = ?').bind(login).first();
+  if (clash) return bad(`The username "${login}" is taken.`, 409);
+
+  const wantsPassword = body.with_password === true;
+  const password = wantsPassword ? generatePassword() : null;
+
+  const row = await env.DB.prepare(
+    `INSERT INTO users (login, slug, display_name, email, role, role_title, password_hash, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  ).bind(
+    login, slug, displayName, email || null, role,
+    String(body.role_title ?? '').trim().slice(0, 120) || null,
+    password ? await hashPassword(password) : null,
+    nowIso(),
+  ).first();
+
+  return json({ ok: true, id: row?.id, login, slug, password }, { status: 201 });
+}
+
+/** users.slug is UNIQUE and shows up in /author/<slug>/, so keep it readable. */
+async function uniqueUserSlug(env, base) {
+  const stem = (base || 'user').slice(0, 60);
+  for (let n = 0; n < 50; n++) {
+    const candidate = n ? `${stem}-${n + 1}` : stem;
+    const taken = await env.DB.prepare('SELECT 1 FROM users WHERE slug = ?').bind(candidate).first();
+    if (!taken) return candidate;
+  }
+  return `${stem}-${Date.now().toString(36)}`;
+}
+
+/**
+ * Issue a new password for someone, returned once.
+ *
+ * This is a reset, not a reveal: the old one is unrecoverable and this
+ * replaces it. Every session that person holds is dropped, so a password
+ * changed because it leaked actually locks the holder out.
+ */
+async function resetPassword(id, env, actor) {
+  if (!can(actor, 'manageUsers')) return bad('Not allowed', 403);
+  const target = await env.DB.prepare('SELECT id, display_name FROM users WHERE id = ?').bind(id).first();
+  if (!target) return bad('Not found', 404);
+
+  const password = generatePassword();
+  await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+    .bind(await hashPassword(password), id).run();
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+
+  return json({ ok: true, name: target.display_name, password });
 }
 
 /**

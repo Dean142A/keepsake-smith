@@ -263,6 +263,26 @@ Uploads go straight to R2. SVG is deliberately rejected on upload — the
 migrated library holds 23 from Elementor, but accepting new ones means
 accepting active content; existing SVGs are served with a sandboxing CSP.
 
+## Adding people
+
+**Users → Add New** creates a contributor: name, username, email, byline and
+role. Leave *Give them a password* unticked for someone who only needs a
+byline on their stories — an account that cannot sign in is the safer default
+and is what most contributors need.
+
+Tick it, or use **New password** on an existing row, and the Worker generates
+one and shows it **once**. It is stored only as a PBKDF2 hash, so nothing can
+read it back; losing it means issuing another. Sixteen characters from a
+31-character alphabet with 0/O and 1/l/I removed — about 79 bits, drawn with
+rejection sampling so no letter is likelier than another.
+
+Issuing a new password also deletes that person's sessions. A password changed
+because it leaked has to actually lock the holder out, and a live session
+would otherwise outlast it.
+
+`scripts/set-password.mjs <username> --remote` still exists and is the better
+route when someone wants to choose their own, since it never travels.
+
 ## Deleting things
 
 Everything the admin lists can be deleted, and what that means differs by
