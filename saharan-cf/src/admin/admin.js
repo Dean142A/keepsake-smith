@@ -190,6 +190,7 @@ async function renderDashboard() {
   // are said out loud here rather than left to be discovered.
   const warnings = [
     s.deployHook === 'off' ? 'The deploy hook is not set, so Publish saves your changes but the public site will not update until someone rebuilds it. Ask your developer to run <code>scripts/set-deploy-hook.sh</code>.' : '',
+    s.overdueScheduled ? `<strong>${s.overdueScheduled} scheduled post(s) are past their time and still not live.</strong> Scheduled publishing runs on a timer every 15 minutes; if this does not clear, the timer is not running and your developer should check the Worker's cron trigger.` : '',
     s.mail === 'off' ? 'Contact-form messages are not being emailed to you. They are still saved and listed under Messages, so nothing is lost \u2014 this only affects whether you get a notification.' : '',
     s.turnstile === 'off' ? 'Spam protection (Turnstile) is not switched on. The comment, contact and newsletter forms still work and nothing is published without your approval, but expect more junk in the review queues.' : '',
   ].filter(Boolean);
@@ -269,12 +270,14 @@ async function renderPosts({ params }, type = 'post') {
       <button class="button button-small" id="add-new">Add New</button>
     </div>
     <ul class="subsubsub">
-      ${['all', 'publish', 'draft', 'pending', 'trash']
+      ${['all', 'publish', 'scheduled', 'draft', 'pending', 'trash']
         // Trash only appears once there is something in it, as in WordPress.
-        .filter((s) => s !== 'trash' || (data.counts?.trash ?? 0) > 0 || status === 'trash')
+        // Trash and Scheduled appear only when they hold something, as in WordPress.
+        .filter((s) => !['trash', 'scheduled'].includes(s) || (data.counts?.[s] ?? 0) > 0 || status === s)
         .map((s) => {
           const n = s === 'all'
             ? Object.entries(data.counts || {}).filter(([k]) => k !== 'trash').reduce((a, [, v]) => a + v, 0)
+            : s === 'scheduled' ? (data.counts?.scheduled ?? 0)
             : (data.counts?.[s] ?? 0);
           const href = `#/${type === 'page' ? 'pages' : 'posts'}?status=${s}`;
           return `<li><a href="${href}" class="${s === status ? 'current' : ''}">${s === 'all' ? 'All' : esc(s)} <span class="muted">(${n})</span></a></li>`;

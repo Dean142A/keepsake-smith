@@ -7,6 +7,7 @@
 
 import { open } from './db.mjs';
 import * as T from './templates.mjs';
+import { siteFrom, navFor } from './site.mjs';
 import { mkdirSync, writeFileSync, cpSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -47,20 +48,14 @@ function fromWranglerToml(key) {
   } catch { return ''; }
 }
 
-const site = {
-  title: S.site_title || 'saharanstyles',
-  description: S.site_description || '',
+// wrangler.toml is the source of truth for the Turnstile key, not the
+// environment: Workers Builds does not put [vars] into the build command's
+// environment, so reading only process.env would quietly ship a site with no
+// widget on it.
+const site = siteFrom(S, {
   url: SITE_URL,
-  logo: '/media/2026/04/MainLogo.svg',
-  brand: 'Saharan Styles',   // the footer wordmark, as the Elementor footer had it
-  // Public site key (it ships in the HTML); the secret half is a wrangler
-  // secret. wrangler.toml is the source of truth because Workers Builds does
-  // not put [vars] in the build command's environment -- reading only the env
-  // here would quietly ship a site with no widget on it. With no key anywhere
-  // the widget is omitted and the Worker falls back to the honeypot and the
-  // per-IP rate limit (src/worker/lib/turnstile.js).
   turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || fromWranglerToml('TURNSTILE_SITE_KEY'),
-};
+});
 // `newsletter()` is rendered from pages that have no `site` in scope.
 T.setTurnstileSiteKey(site.turnstileSiteKey);
 
@@ -94,36 +89,7 @@ for (const p of [...posts, ...pages]) {
 const frontId = Number(S.front_page_id || 0);
 const contentPages = pages.filter((p) => p.id !== frontId);
 
-/**
- * The masthead menu.
- *
- * Editable from Settings as "Label = /path/" lines, because adding a section
- * used to mean editing this file. Blank falls back to the four sections the
- * design shows, skipping any that have no published posts.
- */
-const navItems = parseNav(S.nav_items) || [
-  { href: '/', label: 'All Stories' },
-  ...['culture', 'fashion', 'history', 'travel']
-    .map((s) => categories.find((c) => c.slug === s))
-    .filter(Boolean)
-    .map((c) => ({ href: T.termUrl(c), label: c.name })),
-  { href: '/all/', label: 'More' },
-];
-
-function parseNav(raw) {
-  const items = String(raw || '').split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const at = line.indexOf('=');
-      if (at < 0) return null;
-      const label = line.slice(0, at).trim();
-      const href = line.slice(at + 1).trim();
-      return label && href.startsWith('/') ? { href, label } : null;
-    })
-    .filter(Boolean);
-  return items.length ? items : null;
-}
+const navItems = navFor(S, categories);
 
 const chrome = (current) => ({
   ticker: T.ticker(posts.slice(0, 6)),

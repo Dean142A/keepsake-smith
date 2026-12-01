@@ -131,6 +131,12 @@ async function route(request, env, ctx, path) {
     const queued = await env.DB.prepare('SELECT count(*) n FROM rebuild_queue WHERE done_at IS NULL').first();
     const messages = await env.DB.prepare("SELECT count(*) n FROM contact_messages WHERE status = 'new'").first();
     const subs = await env.DB.prepare("SELECT count(*) n FROM subscribers WHERE status = 'active'").first();
+    // A schedule whose time has passed and which is still sitting there means
+    // the cron is not running. Nothing else would ever say so: the post just
+    // quietly never appears.
+    const overdue = await env.DB.prepare(
+      "SELECT count(*) n FROM posts WHERE publish_at IS NOT NULL AND publish_at <= ? AND status <> 'trash'",
+    ).bind(new Date(Date.now() - 30 * 60000).toISOString()).first();
     const live = await liveBuild(env, url);
     const current = await contentVersion(env);
     return json({
@@ -143,6 +149,7 @@ async function route(request, env, ctx, path) {
       turnstile: turnstileConfigured(env) ? 'on' : 'off',
       deployHook: describeHook(env.DEPLOY_HOOK_URL).looksLikeWorkersHook ? 'on' : 'off',
       mail: mailConfigured(env) ? 'on' : 'off',
+      overdueScheduled: overdue?.n ?? 0,
       // What readers are actually being served, against what the database
       // holds. A hook that fires into a disconnected build project reports
       // success and changes nothing, so "it said it was rebuilding" is not
@@ -688,14 +695,23 @@ async function listPosts(url, env) {
 
   const where = ['p.type = ?'];
   const binds = [type];
-  if (status && status !== 'all') { where.push('p.status = ?'); binds.push(status); }
-  // "All" means everything except the trash, which has its own tab. Without
-  // this, deleting something leaves it sitting in the default view.
-  else { where.push("p.status <> 'trash'"); }
+  if (status === 'scheduled') {
+    // Not a real status -- see schema/0006. Without its own tab these sit
+    // among the drafts, which is where a forgotten schedule goes to hide.
+    where.push('p.publish_at IS NOT NULL');
+  } else if (status && status !== 'all') {
+    where.push('p.status = ?'); binds.push(status);
+    if (status === 'draft') where.push('p.publish_at IS NULL');
+  } else {
+    // "All" means everything except the trash, which has its own tab.
+    // Without this, deleting something leaves it sitting in the default view.
+    where.push("p.status <> 'trash'");
+  }
   if (q) { where.push('p.title LIKE ?'); binds.push(`%${q}%`); }
 
   const counts = await env.DB.prepare(
-    'SELECT status, count(*) AS n FROM posts WHERE type = ? GROUP BY status',
+    `SELECT CASE WHEN publish_at IS NOT NULL THEN 'scheduled' ELSE status END AS status,
+            count(*) AS n FROM posts WHERE type = ? GROUP BY 1`,
   ).bind(type).all();
 
   const { results } = await env.DB.prepare(

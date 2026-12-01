@@ -12,6 +12,7 @@
 // Signed-in only, and noindex, because this serves unpublished work.
 
 import * as T from '../../build/templates.mjs';
+import { siteFrom, navFor } from '../../build/site.mjs';
 import { currentUser } from '../lib/auth.js';
 
 const POST_FIELDS = `
@@ -66,14 +67,8 @@ export async function handlePreview(request, env, id) {
   ]);
 
   const S = Object.fromEntries((settingRows.results || []).map((r) => [r.key, r.value]));
-  const site = {
-    title: S.site_title || 'saharanstyles',
-    description: S.site_description || '',
-    url: env.SITE_URL || S.site_url || '',
-    logo: '/media/2026/04/MainLogo.svg',
-    brand: 'Saharan Styles',
-    turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
-  };
+  const site = siteFrom(S, { url: env.SITE_URL, turnstileSiteKey: env.TURNSTILE_SITE_KEY });
+
 
   post.sizes = post.image_sizes ? JSON.parse(post.image_sizes) : {};
   post.terms = terms.results || [];
@@ -82,28 +77,10 @@ export async function handlePreview(request, env, id) {
   post.readingMinutes = readingTime(post.content_html);
 
   const categories = (cats.results || []).filter((c) => c.count > 0);
-  // Settings first, then the same fallback the build uses; see navItems in
-  // src/build/build.mjs. A preview showing a different menu than the live
-  // site would be a preview of something that does not exist.
-  const fromSettings = String(S.nav_items || '').split('\n')
-    .map((line) => line.trim()).filter(Boolean)
-    .map((line) => {
-      const at = line.indexOf('=');
-      if (at < 0) return null;
-      const label = line.slice(0, at).trim();
-      const href = line.slice(at + 1).trim();
-      return label && href.startsWith('/') ? { href, label } : null;
-    })
-    .filter(Boolean);
+  // Same source as the build, so a preview cannot show a menu the live site
+  // does not have. See src/build/site.mjs.
+  const navItems = navFor(S, categories);
 
-  const navItems = fromSettings.length ? fromSettings : [
-    { href: '/', label: 'All Stories' },
-    ...['culture', 'fashion', 'history', 'travel']
-      .map((slug) => categories.find((c) => c.slug === slug))
-      .filter(Boolean)
-      .map((c) => ({ href: `/category/${c.slug}/`, label: c.name })),
-    { href: '/all/', label: 'More' },
-  ];
 
   const body = post.type === 'page'
     ? T.pagePage({ page: post })
