@@ -470,24 +470,20 @@ async function route(request, env, ctx, path) {
   if (path === '/media' && method === 'GET') {
     const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
     const per = 60;
-    // An author's library is what they uploaded. Note the consequence: a
-    // picture desk's images are invisible to them, so if that becomes the
-    // way this newsroom works, the answer is a shared-library capability
-    // rather than widening this back out.
-    const mine = ownOnly(user);
-    const { results } = mine
-      ? await env.DB.prepare(
-        `SELECT id, r2_key, filename, mime_type, width, height, filesize, alt, uploaded_at
-           FROM media WHERE uploaded_by = ? ORDER BY uploaded_at DESC, id DESC LIMIT ? OFFSET ?`,
-      ).bind(user.id, per, (page - 1) * per).all()
-      : await env.DB.prepare(
-        `SELECT id, r2_key, filename, mime_type, width, height, filesize, alt, uploaded_at
-           FROM media ORDER BY uploaded_at DESC, id DESC LIMIT ? OFFSET ?`,
-      ).bind(per, (page - 1) * per).all();
-    const total = mine
-      ? await env.DB.prepare('SELECT count(*) n FROM media WHERE uploaded_by = ?').bind(user.id).first()
-      : await env.DB.prepare('SELECT count(*) n FROM media').first();
-    return json({ media: results || [], page, pages: Math.ceil((total?.n ?? 0) / per), scope: mine ? 'own' : 'all' });
+    // The library is shared, deliberately. A newsroom's pictures are supplied
+    // by whoever has them -- a picture desk, an editor, another writer -- so a
+    // library scoped to your own uploads would leave an author unable to
+    // illustrate their own piece. What stays scoped is *changing* a file:
+    // renaming or deleting someone else's upload still needs `publish`.
+    const { results } = await env.DB.prepare(
+      `SELECT id, r2_key, filename, mime_type, width, height, filesize, alt, uploaded_at, uploaded_by
+         FROM media ORDER BY uploaded_at DESC, id DESC LIMIT ? OFFSET ?`,
+    ).bind(per, (page - 1) * per).all();
+    const total = await env.DB.prepare('SELECT count(*) n FROM media').first();
+    return json({
+      media: results || [], page, pages: Math.ceil((total?.n ?? 0) / per),
+      scope: 'all', mayEditAll: !ownOnly(user), me: user.id,
+    });
   }
 
   if (path === '/media' && method === 'POST') return uploadMedia(request, env, user);
@@ -497,7 +493,9 @@ async function route(request, env, ctx, path) {
     return deleteMedia(Number(mediaMatch[1]), url, env, ctx, user);
   }
   if (mediaMatch && method === 'PUT') {
-    if (!await mayTouchMedia(env, Number(mediaMatch[1]), user)) return bad('Not found', 404);
+    if (!await mayTouchMedia(env, Number(mediaMatch[1]), user)) {
+      return bad('That file was added by someone else. Ask an editor to change it.', 403);
+    }
     const body = await request.json().catch(() => ({}));
     await env.DB.prepare('UPDATE media SET alt = ?, title = ? WHERE id = ?')
       .bind(String(body.alt ?? '').slice(0, 300), String(body.title ?? '').slice(0, 300), Number(mediaMatch[1])).run();
@@ -522,6 +520,12 @@ async function route(request, env, ctx, path) {
     if (!can(user, 'write')) return bad('Not allowed', 403);
     const body = await request.json().catch(() => ({}));
     const taxonomy = body.taxonomy === 'post_tag' ? 'post_tag' : 'category';
+    // As in WordPress: a tag is a keyword anyone writing may coin, a category
+    // is a section of the publication. Inventing a section changes the nav and
+    // the archives, so it stays with `publish`.
+    if (taxonomy === 'category' && !can(user, 'publish')) {
+      return bad('Only an editor can add a category.', 403);
+    }
     const name = String(body.name || '').trim().slice(0, 120);
     if (!name) return bad('Name required');
     const slug = slugify(body.slug || name) || `term-${Date.now()}`;
@@ -1220,7 +1224,9 @@ async function mediaUsage(env, row) {
  */
 async function deleteMedia(id, url, env, ctx, user) {
   // Authors may remove what they uploaded; anything else needs `publish`.
-  if (ownOnly(user) && !await mayTouchMedia(env, id, user)) return bad('Not found', 404);
+  if (ownOnly(user) && !await mayTouchMedia(env, id, user)) {
+    return bad('That file was added by someone else. Ask an editor to delete it.', 403);
+  }
   const row = await env.DB.prepare('SELECT * FROM media WHERE id = ?').bind(id).first();
   if (!row) return bad('Not found', 404);
 

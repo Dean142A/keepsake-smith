@@ -31,8 +31,8 @@ Measured after the change, admin vs author:
 ```
 GET /comments        200   403      GET /summary     200  200 (own figures only)
 GET /messages        200   403      GET /posts       200  200 (own posts only)
-GET /subscribers     200   403      GET /media       200  200 (own uploads only)
-GET /users           200   403      GET /terms       200  200 (open by design)
+GET /subscribers     200   403      GET /media       200  200 (whole library)
+GET /users           200   403      GET /terms       200  200 (read-only below editor)
 GET /settings        200   403
 GET /deploy          200   403
 ```
@@ -59,10 +59,23 @@ subscriber 0.
 | Users | yes | read-only | **hidden**, except their own profile |
 | Settings | yes | **hidden** | **hidden** |
 
-Open question for the morning: should an author see the *category list* to
-tag their own post? The editor sidebar needs it, so the API has to allow
-reading term names even when the screen is hidden. Planned: keep `GET /terms`
-available to any signed-in user, hide only the management screen.
+Settled after the first pass, on the client's instruction — both of these
+were scoped too tightly and have been widened:
+
+**The media library is shared.** It was briefly an author's own uploads only.
+That is wrong for a newsroom: pictures come from whoever has them, so an
+author scoped to their own files cannot illustrate their own story. Every
+signed-in writer now sees the whole library. What stays scoped is *changing*
+a file — renaming or deleting someone else's upload is 403, and the tile
+shows "Added by someone else" with its controls disabled rather than offering
+a button that would fail.
+
+**Authors see Categories & Tags.** The screen is visible to anyone who can
+write, and read-only below `publish`: no Add form, no Delete links. They can
+see the sections they are filing under and what each already holds. Adding a
+*category* needs `publish` in the API too, since a new section changes the
+nav and the archives; a *tag* is a keyword anyone writing may coin, as in
+WordPress.
 
 ## The work
 

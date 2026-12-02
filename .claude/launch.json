@@ -1,0 +1,49 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "keepsake-dev",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "BUNNY_STORAGE_ZONE_NAME=",
+        "BUNNY_STORAGE_API_KEY=",
+        "BUNNY_CDN_HOSTNAME=",
+        "BREVO_API_KEY=",
+        "npm",
+        "run",
+        "dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "saharanstyles-dev",
+      "runtimeExecutable": "saharan-cf/node_modules/.bin/wrangler",
+      "runtimeArgs": [
+        "dev",
+        "--local",
+        "--port",
+        "8787",
+        "--var",
+        "ALLOW_FORMS_WITHOUT_TURNSTILE:true",
+        "--cwd",
+        "saharan-cf"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "saharanstyles-remote",
+      "runtimeExecutable": "saharan-cf/node_modules/.bin/wrangler",
+      "runtimeArgs": [
+        "dev",
+        "--remote",
+        "--port",
+        "8788",
+        "--var",
+        "ALLOW_FORMS_WITHOUT_TURNSTILE:true",
+        "--cwd",
+        "saharan-cf"
+      ],
+      "port": 8788
+    }
+  ]
+}

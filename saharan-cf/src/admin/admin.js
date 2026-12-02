@@ -162,7 +162,7 @@ const SCREEN_NEEDS = {
   comments: 'moderate',
   messages: 'moderate',
   subscribers: 'moderate',
-  terms: 'publish',
+  terms: 'write',
   users: 'publish',
   settings: 'manageSettings',
 };
@@ -962,14 +962,18 @@ function wireVisualEditor(initialHtml) {
 // ---------------------------------------------------------------- media
 async function renderMedia() {
   const data = await api('/media');
+  // The library is shared, but the controls are not: the API refuses a
+  // rename or delete on someone else's upload, so the tile should not
+  // offer one and collect a 403 on blur.
+  const mine = (m) => data.mayEditAll || m.uploaded_by === data.me;
   $('#screen').innerHTML = `
-    <div class="page-head"><h1>${data.scope === 'own' ? 'Your uploads' : 'Media Library'}</h1></div>
-    ${data.scope === 'own' ? '<p class="muted" style="margin-top:-8px">Images you have added. Editors see the whole library.</p>' : ''}
+    <div class="page-head"><h1>Media Library</h1></div>
+    ${data.mayEditAll ? '' : '<p class="muted" style="margin-top:-8px">The whole library, so you can illustrate your own stories. You can edit and delete the files you added yourself.</p>'}
     <div class="dropzone" id="dropzone">
       <p>Drop files here, or <label class="button" style="display:inline-block">Select files<input type="file" id="file-input" multiple hidden accept="image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf"></label></p>
       <p class="muted">JPEG, PNG, GIF, WebP, AVIF or PDF, up to 25 MB. SVG uploads are not accepted.</p>
     </div>
-    <div class="media-grid" id="media-grid">${data.media.map(mediaTile).join('')}</div>`;
+    <div class="media-grid" id="media-grid">${data.media.map((m) => mediaTile(m, mine(m))).join('')}</div>`;
   wireUploads(() => router());
 
   // Alt text saves on blur, like the byline field on Users. A separate Save
@@ -1017,17 +1021,17 @@ async function renderMedia() {
   }
 }
 
-const mediaTile = (m) => `
+const mediaTile = (m, mayEdit = true) => `
   <figure class="media-item" data-id="${m.id}" data-key="${esc(m.r2_key)}" data-w="${m.width || ''}" data-h="${m.height || ''}" data-alt="${esc(m.alt || '')}">
     <div class="media-thumb">${/^image\//.test(m.mime_type)
       ? `<img src="/media/${esc(m.r2_key)}" alt="${esc(m.alt || '')}" loading="lazy">`
       : `<div style="display:grid;place-items:center;height:100%">${esc(m.mime_type)}</div>`}</div>
     <figcaption class="media-name">${esc(m.filename)}</figcaption>
-    <input class="media-alt" data-media-alt="${m.id}" type="text" value="${esc(m.alt || '')}"
+    <input class="media-alt" ${mayEdit ? `data-media-alt="${m.id}"` : 'disabled'} type="text" value="${esc(m.alt || '')}"
            placeholder="Alt text" aria-label="Alt text for ${esc(m.filename)}">
-    <div class="row-actions" style="text-align:center">
+    ${mayEdit ? `<div class="row-actions" style="text-align:center">
       <span class="delete"><button class="button-link" data-media-delete="${m.id}" data-media-name="${esc(m.filename)}">Delete</button></span>
-    </div>
+    </div>` : '<div class="row-actions muted" style="text-align:center">Added by someone else</div>'}
   </figure>`;
 
 function wireUploads(onDone) {
@@ -1319,6 +1323,11 @@ const messageRow = (m) => `
 async function renderTerms() {
   state.terms = [];
   const terms = await loadTerms();
+  // Authors need to see the categories they are filing under, and what each
+  // one already holds. Who gets to invent or retire a section is an editorial
+  // decision, so the screen is read-only below `publish` -- matching the API,
+  // which refuses the write either way.
+  const mayEdit = can('publish');
   const table = (taxonomy, label) => `
     <div class="postbox">
       <div class="postbox-header"><h2>${label}</h2></div>
@@ -1327,7 +1336,7 @@ async function renderTerms() {
         <tbody>${terms.filter((t) => t.taxonomy === taxonomy).map((t) => `
           <tr>
             <td class="column-title"><span class="row-title">${esc(t.name)}</span>
-              <div class="row-actions"><span class="delete"><button class="button-link" data-term-delete="${t.id}">Delete</button></span></div>
+              ${mayEdit ? `<div class="row-actions"><span class="delete"><button class="button-link" data-term-delete="${t.id}">Delete</button></span></div>` : ''}
             </td>
             <td>${esc(t.slug)}</td><td>${t.count}</td>
           </tr>`).join('') || '<tr><td colspan="3">None yet.</td></tr>'}
@@ -1337,6 +1346,8 @@ async function renderTerms() {
 
   $('#screen').innerHTML = `
     <div class="page-head"><h1>Categories &amp; Tags</h1></div>
+    ${mayEdit ? '' : '<p class="muted" style="margin-top:-8px">The sections stories are filed under. Adding or removing one is an editor\'s call.</p>'}
+    ${mayEdit ? `
     <div class="postbox"><div class="postbox-header"><h2>Add new</h2></div>
       <div class="inside">
         <form id="add-term" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
@@ -1347,11 +1358,11 @@ async function renderTerms() {
           <button class="button button-primary" type="submit">Add</button>
         </form>
       </div>
-    </div>
+    </div>` : ''}
     ${table('category', 'Categories')}
     ${table('post_tag', 'Tags')}`;
 
-  $('#add-term').addEventListener('submit', async (e) => {
+  $('#add-term')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
       await api('/terms', { method: 'POST', body: JSON.stringify({ name: $('#term-name').value, taxonomy: $('#term-tax').value }) });
