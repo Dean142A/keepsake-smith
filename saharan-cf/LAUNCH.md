@@ -154,6 +154,31 @@ scripts/set-deploy-hook.sh
 
 ## 4. Workers Builds
 
+### Where the code has to go
+
+**This directory is not the repository Cloudflare builds from.** It lives at
+`saharan-cf/` inside the `keepsake-smith` monorepo; Workers Builds watches
+`Dean142A/saharanstyles`, where these same files sit at the *root*. The two
+are joined by a `git subtree split`, nothing more.
+
+So committing and pushing the monorepo publishes nothing. There is no error:
+the push succeeds, and the live site simply stays where it was. Run this
+instead, after committing:
+
+```bash
+scripts/push-deploy-repo.sh
+```
+
+It splits `saharan-cf/` out, refuses anything that is not a fast-forward, and
+pushes to `saharanstyles` `main`. A build takes about 80 seconds.
+
+This was worth a script because the failure is silent and looks exactly like a
+broken pipeline from the inside — three pushes went to the monorepo on
+2 December and produced no build, which read as Workers Builds being dead
+again.
+
+### Connecting it
+
 Connecting the repository needs a GitHub OAuth grant, so it is a dashboard job.
 
 **Dashboard → Workers & Pages → `saharanstyles` → Settings → Builds → Connect**
@@ -163,7 +188,7 @@ Connecting the repository needs a GitHub OAuth grant, so it is a dashboard job.
 | Repository | `Dean142A/saharanstyles` (private) |
 | Branch | `main` |
 | Root directory | `/` — the repo root *is* the project |
-| Build command | `bash scripts/ci-build.sh` |
+| Build command | `npm run build` (which is `bash scripts/ci-build.sh`) |
 | Deploy command | `npx wrangler deploy` |
 
 **No build variables, no API token.** The build command needs no Cloudflare
