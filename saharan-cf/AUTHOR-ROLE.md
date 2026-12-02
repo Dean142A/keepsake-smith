@@ -1,11 +1,18 @@
 # Scoping the admin to the author
 
-Agreed 1 December, to be built overnight. Not started.
+Agreed 1 December. **Built and deployed 2 December**, except Google sign-in,
+which is still blocked on an OAuth client only the account owner can create
+(see the last section).
 
-## Why this is not just hiding menu items
+Verified by signing in as a real author account against the running Worker,
+not by reading the code: every withheld endpoint answers 403, the scoped ones
+return only that author's rows, and a colleague's draft is 404 by id — the
+post list being filtered is not on its own enough, and was checked separately.
 
-Every read endpoint in `src/worker/routes/admin-api.js` is currently
-unguarded, and `listPosts` has no author filter. Verified:
+## Why this was not just hiding menu items
+
+Every read endpoint in `src/worker/routes/admin-api.js` was unguarded, and
+`listPosts` had no author filter. As found:
 
 | Endpoint | Role check | Scoped to the author |
 |---|---|---|
@@ -16,8 +23,23 @@ unguarded, and `listPosts` has no author filter. Verified:
 | `GET /users` | none | no — every colleague's email address |
 | `GET /summary` | none | no — site-wide counts |
 
-So the menu is cosmetic. An author who knows the URLs, or opens the network
-tab, reads all of it today. **The API is the fix; the menu follows.**
+So the menu was cosmetic: an author who knew the URLs, or opened the network
+tab, read all of it. The API was fixed first and the menu follows it.
+
+Measured after the change, admin vs author:
+
+```
+GET /comments        200   403      GET /summary     200  200 (own figures only)
+GET /messages        200   403      GET /posts       200  200 (own posts only)
+GET /subscribers     200   403      GET /media       200  200 (own uploads only)
+GET /users           200   403      GET /terms       200  200 (open by design)
+GET /settings        200   403
+GET /deploy          200   403
+```
+
+And by id, as an author against a colleague's draft: `GET` 404, revisions
+404, `PUT` 403, `DELETE` 404. Editing another person's profile is 403; their
+own is 200; promoting themselves to admin is 403.
 
 ## What an author should see
 

@@ -144,6 +144,35 @@ $('#logout').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------- routing
+/**
+ * Which screens a role may open.
+ *
+ * The menu reads from this and so does the router, so a hidden screen cannot
+ * be reached by typing its hash either. None of it is security -- the API
+ * enforces that, and would refuse an author's request regardless -- but a
+ * screen that loads and then fills with "Not allowed" is a worse answer than
+ * a screen that was never offered.
+ */
+const SCREEN_NEEDS = {
+  dashboard: 'write',
+  posts: 'write',
+  edit: 'write',
+  media: 'upload',
+  pages: 'publish',
+  comments: 'moderate',
+  messages: 'moderate',
+  subscribers: 'moderate',
+  terms: 'publish',
+  users: 'publish',
+  settings: 'manageSettings',
+};
+
+const RANKS = { admin: 3, editor: 2, author: 1, subscriber: 0 };
+const NEEDS = { manageUsers: 3, manageSettings: 3, deploy: 2, publish: 2, moderate: 2, write: 1, upload: 1 };
+/** Mirrors can() in src/worker/lib/auth.js. */
+const can = (action) => (RANKS[state.me?.role] ?? 0) >= (NEEDS[action] ?? 3);
+const maySee = (screen) => can(SCREEN_NEEDS[screen] ?? 'manageUsers');
+
 const routes = {
   dashboard: renderDashboard,
   posts: renderPosts,
@@ -166,6 +195,12 @@ function parseHash() {
 
 async function router() {
   const { name, arg, params } = parseHash();
+  if (!maySee(name)) {
+    // Typed, bookmarked, or followed from an old link. Say so rather than
+    // bouncing silently to the dashboard, which looks like a broken link.
+    $('#screen').innerHTML = '<div class="notice notice-error"><p>That section is not part of your account.</p></div>';
+    return;
+  }
   const render = routes[name] || renderDashboard;
   for (const li of document.querySelectorAll('#adminmenu li')) {
     li.classList.toggle('current', li.dataset.route === name);
@@ -186,8 +221,13 @@ async function renderDashboard() {
   state.summary = s;
   updateBadge('#pending-count', s.pendingComments);
   updateBadge('#message-count', s.newMessages);
-  // Two things can be unconfigured without anything visibly breaking, so they
-  // are said out loud here rather than left to be discovered.
+
+  // An author's dashboard is their own desk. The API already withholds
+  // everything else, so this is about what to lay out, not what to conceal.
+  if (s.scope === 'own') return renderAuthorDashboard(s);
+
+  // Four things can be unconfigured without anything visibly breaking, so
+  // they are said out loud here rather than left to be discovered.
   const warnings = [
     s.deployHook === 'off' ? 'The deploy hook is not set, so Publish saves your changes but the public site will not update until someone rebuilds it. Ask your developer to run <code>scripts/set-deploy-hook.sh</code>.' : '',
     s.overdueScheduled ? `<strong>${s.overdueScheduled} scheduled post(s) are past their time and still not live.</strong> Scheduled publishing runs on a timer every 15 minutes; if this does not clear, the timer is not running and your developer should check the Worker's cron trigger.` : '',
@@ -209,12 +249,30 @@ async function renderDashboard() {
     <div class="postbox" style="margin-top:20px">
       <div class="postbox-header"><h2>Publishing</h2></div>
       <div class="inside">
-        <p class="muted">Publishing a post rebuilds the site and the new version goes live in a minute or two.</p>
+        <p class="muted">Publishing a post rebuilds the site; the new version is live about half a minute later.</p>
         <p>${liveState(s)}</p>
-        <button class="button" id="deploy-now">Rebuild the site now</button>
       </div>
     </div>`;
-  $('#deploy-now').addEventListener('click', deployNow);
+}
+
+/** Their posts, their drafts, comments waiting on their stories. */
+function renderAuthorDashboard(s) {
+  const name = (state.me?.display_name || '').split(' ')[0];
+  $('#screen').innerHTML = `
+    <div class="page-head"><h1>${name ? `Hello, ${esc(name)}` : 'Dashboard'}</h1></div>
+    <p class="muted" style="margin-top:-8px">Your work on Saharan Styles.</p>
+    <div class="dashboard-cards">
+      ${card('Your posts', s.posts, `${s.published} published · ${s.drafts} ${s.drafts === 1 ? 'draft' : 'drafts'}`, '#/posts')}
+      ${card('Comments on your stories', s.pendingComments, s.pendingComments ? 'Waiting for an editor to review' : 'Nothing waiting', '#/posts')}
+      ${card('Your uploads', s.media, 'Images you added', '#/media')}
+    </div>
+    <div class="postbox" style="margin-top:20px">
+      <div class="postbox-header"><h2>Publishing</h2></div>
+      <div class="inside">
+        <p class="muted">Saving a post as <strong>Pending</strong> puts it in front of an editor.
+        Once it is published it reaches readers about half a minute later \u2014 there is nothing else to press.</p>
+      </div>
+    </div>`;
 }
 
 /**
@@ -243,18 +301,6 @@ const card = (label, value, sub, href) => `
     <p class="muted">${esc(sub)}</p>
   </div></div>`;
 
-async function deployNow(e) {
-  const button = e.currentTarget;
-  button.disabled = true;
-  try {
-    const res = await api('/deploy', { method: 'POST' });
-    toast(res.ok ? 'Build started.' : `Could not start a build: ${res.reason}`, res.ok ? 'success' : 'error');
-  } catch (err) {
-    toast(err.message, 'error');
-  } finally {
-    button.disabled = false;
-  }
-}
 
 async function renderPosts({ params }, type = 'post') {
   const status = params.get('status') || 'all';
@@ -418,7 +464,9 @@ const pager = (data, route, status) => data.pages > 1 ? `
 async function renderEditor({ arg }) {
   const id = Number(arg);
   const [{ post, terms, featured }, allTerms, people] = await Promise.all([
-    api(`/posts/${id}`), loadTerms(), api('/users').catch(() => ({ users: [] })),
+    api(`/posts/${id}`), loadTerms(),
+    // Only editors can reassign a byline, and /users refuses anyone else.
+    can('publish') ? api('/users').catch(() => ({ users: [] })) : Promise.resolve({ users: [] }),
   ]);
   const authors = people.users || [];
   const selected = new Set(terms.map((t) => t.id));
@@ -469,17 +517,17 @@ async function renderEditor({ arg }) {
           <div class="inside submitbox">
             <div class="row"><span>Status</span>
               <select id="post-status">
-                ${['draft', 'pending', 'publish', 'private'].map((s) =>
-                  `<option value="${s}"${post.status === s ? ' selected' : ''}>${s}</option>`).join('')}
+                ${(can('publish') ? ['draft', 'pending', 'publish', 'private'] : ['draft', 'pending'])
+                  .map((s) => `<option value="${s}"${post.status === s ? ' selected' : ''}>${s}</option>`).join('')}
               </select>
             </div>
-            <div class="row"><span>Author</span>
+            ${can('publish') ? `<div class="row"><span>Author</span>
               <select id="post-author">
                 <option value="">&mdash; none &mdash;</option>
                 ${(authors || []).map((a) =>
                   `<option value="${a.id}"${post.author_id === a.id ? ' selected' : ''}>${esc(a.display_name)}</option>`).join('')}
               </select>
-            </div>
+            </div>` : ''}
             <div class="row"><span>Published</span>
               <input type="datetime-local" id="post-date" value="${esc(toLocalInput(post.published_at))}">
             </div>
@@ -575,7 +623,9 @@ async function renderEditor({ arg }) {
     seo_title: $('#seo-title').value || null,
     seo_description: $('#seo-desc').value || null,
     comments_open: $('#comments-open').checked,
-    author_id: $('#post-author').value ? Number($('#post-author').value) : null,
+    // Absent for an author: the field is not rendered, and sending undefined
+    // leaves the byline alone rather than clearing it.
+    ...($('#post-author') ? { author_id: $('#post-author').value ? Number($('#post-author').value) : null } : {}),
     published_at: fromLocalInput($('#post-date').value),
     publish_at: fromLocalInput($('#post-schedule').value),
     featured_media_id: featuredId,
@@ -913,7 +963,8 @@ function wireVisualEditor(initialHtml) {
 async function renderMedia() {
   const data = await api('/media');
   $('#screen').innerHTML = `
-    <div class="page-head"><h1>Media Library</h1></div>
+    <div class="page-head"><h1>${data.scope === 'own' ? 'Your uploads' : 'Media Library'}</h1></div>
+    ${data.scope === 'own' ? '<p class="muted" style="margin-top:-8px">Images you have added. Editors see the whole library.</p>' : ''}
     <div class="dropzone" id="dropzone">
       <p>Drop files here, or <label class="button" style="display:inline-block">Select files<input type="file" id="file-input" multiple hidden accept="image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf"></label></p>
       <p class="muted">JPEG, PNG, GIF, WebP, AVIF or PDF, up to 25 MB. SVG uploads are not accepted.</p>
@@ -1603,6 +1654,10 @@ async function refreshSummary() {
 
 async function boot() {
   $('#me-name').textContent = state.me?.display_name || '';
+
+  for (const li of document.querySelectorAll('#adminmenu li[data-route]')) {
+    li.hidden = !maySee(li.dataset.route);
+  }
   const deploy = await api('/deploy').catch(() => null);
   const h = deploy?.hook;
   let note = '';

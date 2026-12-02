@@ -12,6 +12,30 @@ import { send as sendMail, mailConfigured } from '../lib/mail.js';
 
 const nowIso = () => new Date().toISOString();
 
+/**
+ * Authors see their own work and nothing else.
+ *
+ * `publish` is the dividing line, not the role name: editors and admins hold
+ * it, authors do not. Expressed once here so a new endpoint cannot quietly
+ * decide for itself -- which is how every read route in this file ended up
+ * unguarded in the first place.
+ */
+const ownOnly = (user) => !can(user, 'publish');
+
+/** Is this post theirs, or are they senior enough for it not to matter? */
+async function mayTouchPost(env, postId, user) {
+  if (!ownOnly(user)) return true;
+  const row = await env.DB.prepare('SELECT author_id FROM posts WHERE id = ?').bind(postId).first();
+  return !!row && row.author_id === user.id;
+}
+
+/** The same question for an upload. */
+async function mayTouchMedia(env, mediaId, user) {
+  if (!ownOnly(user)) return true;
+  const row = await env.DB.prepare('SELECT uploaded_by FROM media WHERE id = ?').bind(mediaId).first();
+  return !!row && row.uploaded_by === user.id;
+}
+
 /** An ISO timestamp, or null. Anything unparseable is treated as "clear it". */
 function isoOrNull(value) {
   if (value === null || value === '' || value === undefined) return null;
@@ -122,10 +146,20 @@ async function route(request, env, ctx, path) {
 
   // ---------------------------------------------------------------- summary
   if (path === '/summary' && method === 'GET') {
+    // An author's dashboard is about their own desk: their posts, their
+    // drafts, comments waiting on their stories. Site-wide figures would be
+    // both useless to them and more than they should see.
+    const mine = ownOnly(user);
     const [posts, pending, media, users] = await Promise.all([
-      env.DB.prepare("SELECT count(*) n, sum(status='publish') pub, sum(status='draft') draft FROM posts WHERE type='post'").first(),
-      env.DB.prepare("SELECT count(*) n FROM comments WHERE status='pending'").first(),
-      env.DB.prepare('SELECT count(*) n FROM media').first(),
+      mine
+        ? env.DB.prepare("SELECT count(*) n, sum(status='publish') pub, sum(status='draft') draft FROM posts WHERE type='post' AND author_id = ?").bind(user.id).first()
+        : env.DB.prepare("SELECT count(*) n, sum(status='publish') pub, sum(status='draft') draft FROM posts WHERE type='post'").first(),
+      mine
+        ? env.DB.prepare("SELECT count(*) n FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.status='pending' AND p.author_id = ?").bind(user.id).first()
+        : env.DB.prepare("SELECT count(*) n FROM comments WHERE status='pending'").first(),
+      mine
+        ? env.DB.prepare('SELECT count(*) n FROM media WHERE uploaded_by = ?').bind(user.id).first()
+        : env.DB.prepare('SELECT count(*) n FROM media').first(),
       env.DB.prepare('SELECT count(*) n FROM users').first(),
     ]);
     const queued = await env.DB.prepare('SELECT count(*) n FROM rebuild_queue WHERE done_at IS NULL').first();
@@ -139,7 +173,19 @@ async function route(request, env, ctx, path) {
     ).bind(new Date(Date.now() - 30 * 60000).toISOString()).first();
     const live = await liveBuild(env, url);
     const current = await contentVersion(env);
+    // Everything past the author's own desk is withheld rather than zeroed:
+    // the dashboard checks for the key, so absent means "not your business"
+    // and 0 would have meant "none", which is a different statement.
+    if (mine) {
+      return json({
+        scope: 'own',
+        posts: posts?.n ?? 0, published: posts?.pub ?? 0, drafts: posts?.draft ?? 0,
+        pendingComments: pending?.n ?? 0, media: media?.n ?? 0,
+      });
+    }
+
     return json({
+      scope: 'all',
       posts: posts?.n ?? 0, published: posts?.pub ?? 0, drafts: posts?.draft ?? 0,
       pendingComments: pending?.n ?? 0, media: media?.n ?? 0, users: users?.n ?? 0,
       queuedRebuilds: queued?.n ?? 0, newMessages: messages?.n ?? 0,
@@ -162,13 +208,13 @@ async function route(request, env, ctx, path) {
   }
 
   // ---------------------------------------------------------------- posts
-  if (path === '/posts' && method === 'GET') return listPosts(url, env);
+  if (path === '/posts' && method === 'GET') return listPosts(url, env, user);
   if (path === '/posts' && method === 'POST') return createPost(request, env, user);
 
   const postMatch = path.match(/^\/posts\/(\d+)$/);
   if (postMatch) {
     const id = Number(postMatch[1]);
-    if (method === 'GET') return getPost(id, env);
+    if (method === 'GET') return getPost(id, env, user);
     if (method === 'PUT') return updatePost(id, request, env, ctx, user);
     // Two steps, as in WordPress: DELETE moves to the trash, and only a
     // second DELETE with ?permanent=1 destroys it. Nothing a publisher can
@@ -183,6 +229,9 @@ async function route(request, env, ctx, path) {
   const revisionsMatch = path.match(/^\/posts\/(\d+)\/revisions$/);
   if (revisionsMatch && method === 'GET') {
     if (!can(user, 'write')) return bad('Not allowed', 403);
+    // Revisions hold earlier drafts of the post, so they need the same
+    // ownership check the post itself gets.
+    if (!await mayTouchPost(env, Number(revisionsMatch[1]), user)) return bad('Not found', 404);
     const { results } = await env.DB.prepare(
       `SELECT r.id, r.title, r.status, r.created_at, length(r.content_html) AS size,
               u.display_name AS saved_by_name
@@ -196,6 +245,7 @@ async function route(request, env, ctx, path) {
   if (revisionRestore && method === 'POST') {
     if (!can(user, 'write')) return bad('Not allowed', 403);
     const postId = Number(revisionRestore[1]);
+    if (!await mayTouchPost(env, postId, user)) return bad('Not found', 404);
     const rev = await env.DB.prepare('SELECT * FROM post_revisions WHERE id = ? AND post_id = ?')
       .bind(Number(revisionRestore[2]), postId).first();
     if (!rev) return bad('Not found', 404);
@@ -219,6 +269,8 @@ async function route(request, env, ctx, path) {
 
   // ---------------------------------------------------------------- comments
   if (path === '/comments' && method === 'GET') {
+    // Comment rows carry the commenter's email address.
+    if (!can(user, 'moderate')) return bad('Not allowed', 403);
     const status = url.searchParams.get('status') || 'pending';
     const { results } = await env.DB.prepare(
       `SELECT c.id, c.post_id, c.author_name, c.author_email, c.content, c.status, c.created_at,
@@ -418,12 +470,24 @@ async function route(request, env, ctx, path) {
   if (path === '/media' && method === 'GET') {
     const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
     const per = 60;
-    const { results } = await env.DB.prepare(
-      `SELECT id, r2_key, filename, mime_type, width, height, filesize, alt, uploaded_at
-         FROM media ORDER BY uploaded_at DESC, id DESC LIMIT ? OFFSET ?`,
-    ).bind(per, (page - 1) * per).all();
-    const total = await env.DB.prepare('SELECT count(*) n FROM media').first();
-    return json({ media: results || [], page, pages: Math.ceil((total?.n ?? 0) / per) });
+    // An author's library is what they uploaded. Note the consequence: a
+    // picture desk's images are invisible to them, so if that becomes the
+    // way this newsroom works, the answer is a shared-library capability
+    // rather than widening this back out.
+    const mine = ownOnly(user);
+    const { results } = mine
+      ? await env.DB.prepare(
+        `SELECT id, r2_key, filename, mime_type, width, height, filesize, alt, uploaded_at
+           FROM media WHERE uploaded_by = ? ORDER BY uploaded_at DESC, id DESC LIMIT ? OFFSET ?`,
+      ).bind(user.id, per, (page - 1) * per).all()
+      : await env.DB.prepare(
+        `SELECT id, r2_key, filename, mime_type, width, height, filesize, alt, uploaded_at
+           FROM media ORDER BY uploaded_at DESC, id DESC LIMIT ? OFFSET ?`,
+      ).bind(per, (page - 1) * per).all();
+    const total = mine
+      ? await env.DB.prepare('SELECT count(*) n FROM media WHERE uploaded_by = ?').bind(user.id).first()
+      : await env.DB.prepare('SELECT count(*) n FROM media').first();
+    return json({ media: results || [], page, pages: Math.ceil((total?.n ?? 0) / per), scope: mine ? 'own' : 'all' });
   }
 
   if (path === '/media' && method === 'POST') return uploadMedia(request, env, user);
@@ -433,6 +497,7 @@ async function route(request, env, ctx, path) {
     return deleteMedia(Number(mediaMatch[1]), url, env, ctx, user);
   }
   if (mediaMatch && method === 'PUT') {
+    if (!await mayTouchMedia(env, Number(mediaMatch[1]), user)) return bad('Not found', 404);
     const body = await request.json().catch(() => ({}));
     await env.DB.prepare('UPDATE media SET alt = ?, title = ? WHERE id = ?')
       .bind(String(body.alt ?? '').slice(0, 300), String(body.title ?? '').slice(0, 300), Number(mediaMatch[1])).run();
@@ -440,6 +505,9 @@ async function route(request, env, ctx, path) {
   }
 
   // ---------------------------------------------------------------- terms
+  // Deliberately open to any signed-in user: the editor sidebar needs the
+  // category and tag names to put a post in one. Only the management screen
+  // is hidden from authors, not the list itself.
   if (path === '/terms' && method === 'GET') {
     const { results } = await env.DB.prepare(
       `SELECT t.id, t.taxonomy, t.slug, t.name, t.description,
@@ -512,6 +580,9 @@ async function route(request, env, ctx, path) {
 
   // ---------------------------------------------------------------- users
   if (path === '/users' && method === 'GET') {
+    // Rows carry colleagues' email addresses, and the only reason to read
+    // the list is to reassign a byline, which needs `publish` anyway.
+    if (!can(user, 'publish')) return bad('Not allowed', 403);
     const { results } = await env.DB.prepare(
       `SELECT u.id, u.login, u.slug, u.display_name, u.email, u.role, u.role_title,
               u.avatar_media_id, m.r2_key AS avatar_key,
@@ -535,6 +606,9 @@ async function route(request, env, ctx, path) {
   }
   if (userMatch && method === 'PUT') {
     const id = Number(userMatch[1]);
+    // Your own profile, or anyone's if you manage users. Without this, an
+    // author could rewrite a colleague's byline or swap their portrait.
+    if (id !== user.id && !can(user, 'manageUsers')) return bad('Not allowed', 403);
     const body = await request.json().catch(() => ({}));
     const sets = [];
     const binds = [];
@@ -583,6 +657,7 @@ async function route(request, env, ctx, path) {
   }
 
   if (path === '/deploy' && method === 'GET') {
+    if (!can(user, 'deploy')) return bad('Not allowed', 403);
     const { results } = await env.DB.prepare(
       'SELECT path, reason, queued_at, done_at FROM rebuild_queue ORDER BY id DESC LIMIT 50',
     ).all();
@@ -699,7 +774,7 @@ async function login(request, env) {
 }
 
 // ------------------------------------------------------------------ posts
-async function listPosts(url, env) {
+async function listPosts(url, env, user) {
   const status = url.searchParams.get('status');
   const type = url.searchParams.get('type') || 'post';
   const q = (url.searchParams.get('q') || '').trim();
@@ -708,6 +783,9 @@ async function listPosts(url, env) {
 
   const where = ['p.type = ?'];
   const binds = [type];
+  // The list is the whole screen, so scoping it here is what makes the Posts
+  // screen an author's own rather than the newsroom's.
+  if (ownOnly(user)) { where.push('p.author_id = ?'); binds.push(user.id); }
   if (status === 'scheduled') {
     // Not a real status -- see schema/0006. Without its own tab these sit
     // among the drafts, which is where a forgotten schedule goes to hide.
@@ -722,10 +800,15 @@ async function listPosts(url, env) {
   }
   if (q) { where.push('p.title LIKE ?'); binds.push(`%${q}%`); }
 
-  const counts = await env.DB.prepare(
-    `SELECT CASE WHEN publish_at IS NOT NULL THEN 'scheduled' ELSE status END AS status,
-            count(*) AS n FROM posts WHERE type = ? GROUP BY 1`,
-  ).bind(type).all();
+  const counts = ownOnly(user)
+    ? await env.DB.prepare(
+      `SELECT CASE WHEN publish_at IS NOT NULL THEN 'scheduled' ELSE status END AS status,
+              count(*) AS n FROM posts WHERE type = ? AND author_id = ? GROUP BY 1`,
+    ).bind(type, user.id).all()
+    : await env.DB.prepare(
+      `SELECT CASE WHEN publish_at IS NOT NULL THEN 'scheduled' ELSE status END AS status,
+              count(*) AS n FROM posts WHERE type = ? GROUP BY 1`,
+    ).bind(type).all();
 
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.slug, p.title, p.status, p.published_at, p.publish_at, p.updated_at,
@@ -751,9 +834,12 @@ async function listPosts(url, env) {
   });
 }
 
-async function getPost(id, env) {
+async function getPost(id, env, user) {
   const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
   if (!post) return bad('Not found', 404);
+  // Scoping the list is not enough on its own: without this, an author who
+  // changes the id in the URL reads any colleague's unpublished draft.
+  if (ownOnly(user) && post.author_id !== user.id) return bad('Not found', 404);
   const { results: terms } = await env.DB.prepare(
     'SELECT t.id, t.taxonomy, t.name FROM post_terms pt JOIN terms t ON t.id = pt.term_id WHERE pt.post_id = ?',
   ).bind(id).all();
@@ -889,9 +975,11 @@ async function updatePost(id, request, env, ctx, user) {
 
 /** Move to the trash. Reversible, and the only thing the Delete link does. */
 async function deletePost(id, env, ctx, user) {
-  if (!can(user, 'publish')) return bad('Not allowed', 403);
+  if (!can(user, 'write')) return bad('Not allowed', 403);
   const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
   if (!post) return bad('Not found', 404);
+  // An author can bin their own draft, as in WordPress, but not a colleague's.
+  if (ownOnly(user) && post.author_id !== user.id) return bad('Not found', 404);
   if (post.status === 'trash') return json({ ok: true, status: 'trash' });
 
   await env.DB.prepare("UPDATE posts SET status = 'trash', updated_at = ? WHERE id = ?").bind(nowIso(), id).run();
@@ -904,9 +992,10 @@ async function deletePost(id, env, ctx, user) {
 
 /** Out of the trash, as a draft -- never straight back to the live site. */
 async function restorePost(id, env, ctx, user) {
-  if (!can(user, 'publish')) return bad('Not allowed', 403);
+  if (!can(user, 'write')) return bad('Not allowed', 403);
   const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
   if (!post) return bad('Not found', 404);
+  if (ownOnly(user) && post.author_id !== user.id) return bad('Not found', 404);
   if (post.status !== 'trash') return bad('That is not in the trash.');
   await env.DB.prepare("UPDATE posts SET status = 'draft', updated_at = ? WHERE id = ?").bind(nowIso(), id).run();
   return json({ ok: true, status: 'draft' });
@@ -920,6 +1009,8 @@ async function restorePost(id, env, ctx, user) {
  * "and 12 comments" is the part someone wants to know before confirming.
  */
 async function purgePost(id, env, ctx, user) {
+  // Still `publish`: this destroys readers' comments along with the post,
+  // which is not an author's call to make about their own piece.
   if (!can(user, 'publish')) return bad('Not allowed', 403);
   const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
   if (!post) return bad('Not found', 404);
@@ -1128,7 +1219,8 @@ async function mediaUsage(env, row) {
  * cases where that is exactly what you mean.
  */
 async function deleteMedia(id, url, env, ctx, user) {
-  if (!can(user, 'publish')) return bad('Not allowed', 403);
+  // Authors may remove what they uploaded; anything else needs `publish`.
+  if (ownOnly(user) && !await mayTouchMedia(env, id, user)) return bad('Not found', 404);
   const row = await env.DB.prepare('SELECT * FROM media WHERE id = ?').bind(id).first();
   if (!row) return bad('Not found', 404);
 
