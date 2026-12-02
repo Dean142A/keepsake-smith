@@ -20,6 +20,33 @@
       <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
       <button class="button button-primary" type="submit">Log In</button>
       <p id="login-error" class="notice notice-error" hidden></p>
+      <p id="login-note" class="notice notice-success" hidden></p>
+      <p class="login-alt"><button type="button" class="button-link" id="show-forgot">Lost your password?</button></p>
+    </form>
+
+    <!-- Asking for a link. Its answer is the same whatever happened, so the
+         wording has to carry what to do next without promising delivery. -->
+    <form class="postbox" id="forgot-form" hidden>
+      <label for="forgot-user">Username or Email Address</label>
+      <input id="forgot-user" name="login" type="text" autocomplete="username">
+      <p class="muted">We will email a link that lets you set a new password. It is good for an hour.</p>
+      <button class="button button-primary" type="submit">Email me a link</button>
+      <p id="forgot-error" class="notice notice-error" hidden></p>
+      <p id="forgot-done" class="notice notice-success" hidden></p>
+      <p class="login-alt"><button type="button" class="button-link" id="show-login">Back to sign in</button></p>
+    </form>
+
+    <!-- Reached from the emailed link, which carries the token in the URL
+         fragment so it never reaches a server log. -->
+    <form class="postbox" id="reset-form" hidden>
+      <p id="reset-who" class="muted"></p>
+      <label for="reset-pass">New password</label>
+      <input id="reset-pass" name="password" type="password" autocomplete="new-password" minlength="12">
+      <label for="reset-pass2">New password again</label>
+      <input id="reset-pass2" type="password" autocomplete="new-password" minlength="12">
+      <p class="muted">At least 12 characters. A short phrase you will remember beats a short scramble you will not.</p>
+      <button class="button button-primary" type="submit">Set my password</button>
+      <p id="reset-error" class="notice notice-error" hidden></p>
     </form>
   </div>
 </div>

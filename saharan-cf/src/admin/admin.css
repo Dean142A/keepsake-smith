@@ -250,6 +250,11 @@ tr:hover .row-actions, tr:focus-within .row-actions { visibility: visible; }
 .login-box label { margin-top: 12px; }
 .login-box input { width: 100%; }
 .login-box .button-primary { width: 100%; margin-top: 18px; text-align: center; }
+/* The way out of each box: "Lost your password?" and "Back to sign in".
+   Centred and quiet, so it reads as the secondary path it is. */
+.login-alt { margin: 16px 0 0; text-align: center; font-size: 13px; }
+.login-box .muted { font-size: 12px; margin: 8px 0 0; }
+.login-box .notice { margin-top: 14px; }
 
 /* ----------------------------------------------------------------- misc */
 .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #c3c4c7;

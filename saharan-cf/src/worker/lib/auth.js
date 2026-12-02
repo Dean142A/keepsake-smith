@@ -80,12 +80,19 @@ export function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-const sha256Hex = async (s) => toHex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+/**
+ * Exported because password-reset tokens are stored the same way sessions
+ * are -- the hash in the table, the token only in the holder's hands.
+ */
+export const sha256Hex = async (s) => toHex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+
+/** A fresh 256-bit token, hex. The shape of both session and reset tokens. */
+export const newToken = () => toHex(crypto.getRandomValues(new Uint8Array(32)));
 
 export async function createSession(env, user, request) {
   // The cookie carries the raw token; only its hash is stored, so a dump of
   // the sessions table cannot be replayed as a login.
-  const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const token = newToken();
   const id = await sha256Hex(token);
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
   await env.DB.prepare(

@@ -9,6 +9,7 @@ import { queueRebuild, triggerDeploy } from '../lib/deploy.js';
 import { bumpContentVersion, contentVersion } from './export.js';
 import { turnstileConfigured } from '../lib/turnstile.js';
 import { send as sendMail, mailConfigured } from '../lib/mail.js';
+import { requestReset, checkReset, performReset } from './password-reset.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -116,8 +117,10 @@ const toText = (html) =>
  */
 export async function handleAdminApi(request, env, ctx, path) {
   const res = await route(request, env, ctx, path);
-  const wrote = request.method !== 'GET' && res.status < 400
-    && path !== '/login' && path !== '/logout';
+  // The session and password-reset routes change no published content, so
+  // they must not invalidate the export cache the build reads.
+  const NO_CONTENT_CHANGE = new Set(['/login', '/logout', '/forgot', '/reset', '/reset/check']);
+  const wrote = request.method !== 'GET' && res.status < 400 && !NO_CONTENT_CHANGE.has(path);
   if (wrote) {
     const bump = bumpContentVersion(env);
     if (ctx && ctx.waitUntil) ctx.waitUntil(bump); else await bump;
@@ -131,6 +134,11 @@ async function route(request, env, ctx, path) {
 
   // ---------------------------------------------------------------- session
   if (path === '/login' && method === 'POST') return login(request, env);
+  // Signed out by definition -- these three are the way back in, so they sit
+  // above the currentUser() gate below.
+  if (path === '/forgot' && method === 'POST') return requestReset(request, env);
+  if (path === '/reset/check' && method === 'POST') return checkReset(request, env);
+  if (path === '/reset' && method === 'POST') return performReset(request, env);
   if (path === '/logout' && method === 'POST') {
     await destroySession(env, request);
     return json({ ok: true }, { headers: { 'set-cookie': clearCookie() } });

@@ -100,11 +100,16 @@ const fmtDate = (iso) => {
 const badge = (status) => `<span class="badge badge-${esc(status)}">${esc(status)}</span>`;
 
 // ---------------------------------------------------------------- shell
-function showLogin() {
+function showLogin(panel = 'login') {
   $('#login').hidden = false;
   $('#adminmenu').hidden = true;
   $('#wpbody').hidden = true;
   document.body.classList.remove('ready');
+  // One box at a time: sign in, ask for a link, or set a new password.
+  for (const name of ['login', 'forgot', 'reset']) {
+    $(`#${name}-form`).hidden = name !== panel;
+  }
+  $(panel === 'forgot' ? '#forgot-user' : panel === 'reset' ? '#reset-pass' : '#login-user')?.focus();
 }
 
 function showApp() {
@@ -118,7 +123,8 @@ $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = $('#login-error');
   err.hidden = true;
-  const button = $('#login-form button');
+  $('#login-note').hidden = true;
+  const button = $('#login-form button[type=submit]');
   button.disabled = true;
   try {
     const { user } = await api('/login', {
@@ -136,6 +142,101 @@ $('#login-form').addEventListener('submit', async (e) => {
     button.disabled = false;
   }
 });
+
+// ------------------------------------------------------- forgotten password
+$('#show-forgot').addEventListener('click', () => {
+  // Carry anything already typed across, so asking for a link after a failed
+  // sign-in does not mean typing the username again.
+  $('#forgot-user').value = $('#login-user').value;
+  $('#forgot-done').hidden = true;
+  $('#forgot-error').hidden = true;
+  showLogin('forgot');
+});
+
+$('#show-login').addEventListener('click', () => showLogin('login'));
+
+$('#forgot-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#forgot-error');
+  const done = $('#forgot-done');
+  const button = $('#forgot-form button[type=submit]');
+  err.hidden = true;
+  done.hidden = true;
+  button.disabled = true;
+  try {
+    const res = await api('/forgot', {
+      method: 'POST', body: JSON.stringify({ login: $('#forgot-user').value }),
+    });
+    // The server will not say whether an account matched, so neither can we.
+    done.textContent = res.message;
+    done.hidden = false;
+  } catch (e2) {
+    err.textContent = e2.message;
+    err.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+/** The token from the emailed link, held in memory only. */
+let resetToken = null;
+
+$('#reset-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#reset-error');
+  const button = $('#reset-form button[type=submit]');
+  err.hidden = true;
+  const password = $('#reset-pass').value;
+  if (password !== $('#reset-pass2').value) {
+    err.textContent = 'Those two do not match.';
+    err.hidden = false;
+    return;
+  }
+  button.disabled = true;
+  try {
+    const res = await api('/reset', {
+      method: 'POST', body: JSON.stringify({ token: resetToken, password }),
+    });
+    resetToken = null;
+    // Straight to the sign-in box rather than signing them in: typing the new
+    // password once is what proves it is the one they think it is.
+    $('#login-user').value = res.login;
+    const note = $('#login-note');
+    note.textContent = 'Password set. Sign in with it.';
+    note.hidden = false;
+    $('#login-error').hidden = true;
+    showLogin('login');
+    $('#login-pass').focus();
+  } catch (e2) {
+    err.textContent = e2.message;
+    err.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+/**
+ * A reset link was followed.
+ *
+ * The token rides in the fragment, which never reaches a server. It is taken
+ * out of the address bar immediately so it is not left sitting in a shared
+ * screen, a screenshot or a copied URL.
+ */
+async function openResetLink(token) {
+  resetToken = token;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const { name } = await api('/reset/check', { method: 'POST', body: JSON.stringify({ token }) });
+    $('#reset-who').textContent = `Setting a new password for ${name}.`;
+    showLogin('reset');
+  } catch (e) {
+    resetToken = null;
+    const err = $('#login-error');
+    err.textContent = e.message;
+    err.hidden = false;
+    showLogin('login');
+  }
+}
 
 $('#logout').addEventListener('click', async () => {
   await api('/logout', { method: 'POST' }).catch(() => {});
@@ -1682,6 +1783,8 @@ async function boot() {
 }
 
 (async function start() {
+  const link = location.hash.match(/^#reset=([0-9a-f]{64})$/);
+  if (link) { await openResetLink(link[1]); return; }
   try {
     const { user } = await api('/me');
     state.me = user;

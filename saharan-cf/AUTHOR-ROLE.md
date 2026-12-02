@@ -117,3 +117,50 @@ Design notes for when it is built:
   match the same way `login()` already disambiguates, and refuse rather than
   guess if it is still ambiguous.
 - Subscribers stay blocked, the same as password sign-in.
+
+## Password reset over Brevo
+
+Built 2 December. There was no way back in for someone who forgot their
+password — an administrator ran `scripts/set-password.mjs` from a laptop.
+Fine for two accounts, untenable for a masthead, and it is the real pain
+Google sign-in was being considered for.
+
+`POST /forgot` → emailed link → `POST /reset`. Three decisions worth keeping:
+
+- **`/forgot` gives one answer, always.** Unknown account, no email on file,
+  subscriber role, rate limit hit, Brevo down — the identical 200. Anything
+  else turns the form into a way to ask the site which addresses have
+  accounts.
+- **The token rides in the URL fragment**, `#reset=<token>`, not the query
+  string. A fragment never reaches a server, so the token stays out of the
+  edge logs, out of any Referer, out of analytics. The page reads it in JS
+  and strips it from the address bar before doing anything else.
+- **Only `sha256(token)` is stored**, as with sessions. A dump of
+  `password_resets` cannot be replayed as a reset.
+
+Rows are *retired* (`invalidated_at`), never deleted on supersede: the
+per-account rate limit counts rows in the last hour, and deleting them would
+pin that count at one and cancel the limit out. Swept after 24 hours.
+
+Caps: 3 per account per hour, 10 per IP per hour. TTL 60 minutes, single use.
+A successful reset drops every session that account holds — someone resetting
+may be doing it because the old password leaked — and sends a second mail
+saying the password changed, which is the only thing that would warn an owner
+about a reset they did not ask for.
+
+Measured against the live Worker:
+
+```
+unknown account / real account   identical 200, row created only for the real one
+good token      /reset/check     200 with the account name
+junk, expired, reused token      400 "expired or already been used"
+password under 12 characters     400
+after reset: old password        401      new password  200
+                 live session    401      (all sessions dropped)
+5 requests in a row              3 rows, 1 live   (cap holds)
+subscriber asks for a link       0 rows, same 200
+```
+
+Still outstanding: the admin's **Add user** screen shows a generated password
+once on screen. Emailing it instead would reuse all of this, and is the
+obvious next step when the 11 migrated writers are brought in.
